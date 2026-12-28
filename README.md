@@ -27,7 +27,7 @@ You need Linux, [uv](https://docs.astral.sh/uv/) and Google Chrome (`google-chro
 `ln -s "$PWD/internships" ~/.local/bin/`.
 
 Indeed asks you to prove you're human. Run `uv run python -m jobscraper --show indeed` and tick the box yourself; without
-that it is skipped. Reading Indeed after the check has not been tested yet.
+that it is skipped.
 
 ## Settings
 

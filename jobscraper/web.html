@@ -507,8 +507,8 @@ function drawTabKeys() {
   const changed = own && !(on === Object.keys(own).length && Object.entries(picked).every(([k, v]) => own[k] === v));
   const others = change => settings.tabs.flatMap(t => t.name === VIEWS[view][0] ? change(t) : [t]);
   $("#tabkeys").replaceChildren(...[
-    changed && el("button", {onclick: () => saveTabs(others(t => [{...t, filters: picked}]), VIEWS[view][0], "Tab changed")}, "Save to this tab"),
-    (own ? changed : on) && el("button", {onclick: () => nameTab("Save these filters as a tab", "", name => [...settings.tabs, {name, filters: picked}])}, own ? "Save as a new tab" : "Save as tab"),
+    changed && el("button", {onclick: () => saveTabs(others(t => [{...t, filters: {...picked}}]), VIEWS[view][0], "Tab changed")}, "Save to this tab"),
+    (own ? changed : on) && el("button", {onclick: () => nameTab("Save these filters as a tab", "", name => [...settings.tabs, {name, filters: {...picked}}])}, own ? "Save as a new tab" : "Save as tab"),
     own && el("button", {onclick: () => nameTab("Rename this tab", VIEWS[view][0], name => others(t => [{...t, name}]))}, "Rename tab"),
     own && el("button", {onclick: () => saveTabs(others(() => []), "For me", `Tab deleted: ${VIEWS[view][0]}`)}, "Delete tab")].filter(Boolean));
 }
@@ -519,7 +519,7 @@ async function saveTabs(tabs, show, undoText) {
   catch (e) { if (!undoText) throw e; return toast(`Not saved: ${e.message}`); }
   settings.tabs = tabs;
   localStorage.setItem("settings", JSON.stringify(settings));
-  picked = VIEWS[view][2] ? fixedTabFilters : {};  // the filters now belong to the tab, not to the fixed ones
+  if (VIEWS[view][2]) picked = fixedTabFilters;
   buildViews();
   view = tab("For me");  // the old number may now be another tab
   go(tab(show), true);

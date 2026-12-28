@@ -4,8 +4,10 @@ import re
 from datetime import datetime, timezone
 
 from .. import config
-from ..fetch import get_json
+from ..fetch import get_json, unread
 from ..model import Job
+
+MAX_PAGES = 100  # so that a site that never ends can't hold up the scan; reaching it makes the scan incomplete
 
 
 def _plain(s) -> str:
@@ -50,27 +52,38 @@ def remoteok(_browser, _have) -> list[Job]:
 
 def jobicy(_browser, _have) -> list[Job]:
     jobs = {}
-    for tag in ("intern", "internship", "trainee"):
-        for j in (get_json("https://jobicy.com/api/v2/remote-jobs", {"count": 100, "tag": tag}) or {}).get("jobs", []):
-            jobs[j["id"]] = Job(
-                "jobicy", str(j["id"]), j["url"], _plain(j.get("jobTitle")), j.get("companyName", ""), "Remote", "remote",
-                _time(" ".join(j.get("jobType") or [])), region=j.get("jobGeo", ""), posted=_day(j.get("pubDate")),
-                description=_plain(j.get("jobDescription") or j.get("jobExcerpt")))
+    for tag in ("intern", "internship", "trainee"):  # "intern" matches nearly every job, so it's a long list
+        more = {}
+        for _ in range(MAX_PAGES):
+            data = get_json("https://jobicy.com/api/v2/remote-jobs", {"count": 100, "tag": tag, **more}) or {}
+            for j in data.get("jobs", []):
+                jobs[j["id"]] = Job(
+                    "jobicy", str(j["id"]), j["url"], _plain(j.get("jobTitle")), j.get("companyName", ""), "Remote", "remote",
+                    _time(" ".join(j.get("jobType") or [])), region=j.get("jobGeo", ""), posted=_day(j.get("pubDate")),
+                    description=_plain(j.get("jobDescription") or j.get("jobExcerpt")))
+            if not data.get("hasMore") or not data.get("nextCursor"):
+                break
+            more = {"cursor": data["nextCursor"]}
+        else:
+            unread.pages += 1
     return list(jobs.values())
 
 
 def arbeitnow(_browser, _have) -> list[Job]:
-    jobs, page = [], 1
-    while page <= 10:  # ~100 jobs per page, mostly Germany; only the remote ones matter to us
+    jobs = {}
+    for page in range(1, MAX_PAGES + 1):  # up to 300 jobs per page, mostly Germany; only the remote ones matter to us
         data = get_json("https://www.arbeitnow.com/api/job-board-api", {"page": page})
         if not data or not data.get("data"):
             break
-        jobs += [Job("arbeitnow", j["slug"], j["url"], j["title"], j.get("company_name", ""), j.get("location", ""),
-                     "remote", _time(" ".join(j.get("job_types") or [])), posted=_day(j.get("created_at")),
-                     region=j.get("location", ""), description=_plain(j.get("description")))
-                 for j in data["data"] if j.get("remote")]
-        page += 1
-    return jobs
+        for j in data["data"]:
+            if j.get("remote"):
+                jobs[j["slug"]] = Job(
+                    "arbeitnow", j["slug"], j["url"], j["title"], j.get("company_name", ""), j.get("location", ""),
+                    "remote", _time(" ".join(j.get("job_types") or [])), posted=_day(j.get("created_at")),
+                    region=j.get("location", ""), description=_plain(j.get("description")))
+    else:
+        unread.pages += 1
+    return list(jobs.values())
 
 
 def himalayas(_browser, _have) -> list[Job]:
@@ -79,7 +92,8 @@ def himalayas(_browser, _have) -> list[Job]:
         for page in range(1, 4):  # 20 per page
             data = get_json("https://himalayas.app/jobs/api/search", {"q": q, "page": page}) or {}
             for j in data.get("jobs", []):
-                where = ", ".join(j.get("locationRestrictions") or []) or "Worldwide"
+                limits = j.get("locationRestrictions")  # an empty list = no limits; without it, we don't know
+                where = "" if limits is None else ", ".join(limits) or "Worldwide"
                 jobs[j["guid"]] = Job(
                     "himalayas", j["guid"], j.get("applicationLink") or j["guid"], j["title"], j.get("companyName", ""),
                     "Remote", "remote", _time(j.get("employmentType")),
