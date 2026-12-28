@@ -72,7 +72,7 @@ def jobicy(_browser, _have) -> list[Job]:
 def arbeitnow(_browser, _have) -> list[Job]:
     jobs = {}
     for page in range(1, MAX_PAGES + 1):  # up to 300 jobs per page, mostly Germany; only the remote ones matter to us
-        data = get_json("https://www.arbeitnow.com/api/job-board-api", {"page": page})
+        data = get_json("https://www.arbeitnow.com/api/job-board-api", {"page": page}, delay=2)  # it refuses faster readers
         if not data or not data.get("data"):
             break
         for j in data["data"]:
