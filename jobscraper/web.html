@@ -655,6 +655,7 @@ const TIMES = {1: "only in the main scan", 2: "2 times a day", 4: "4 times a day
 function closeSetup() { $("#setup").hidden = true; document.body.classList.remove("setup"); $("#gear")?.removeAttribute("aria-current"); }
 function openSetup() {
   closeAsk();
+  for (const box of [$("#list"), $("main")]) for (const move of box.getAnimations()) move.cancel();  // hidden, it would stop here and go on afterwards
   const boxes = (name, legend, hint, all = choices[name], label = v => v) => el("fieldset", {}, el("legend", {}, legend, el("span", {className: "soft", textContent: hint})),
     ...all.map(v => el("label", {}, el("input", {type: "checkbox", name, value: v, checked: settings[name].includes(v)}), " " + label(v))));
   const choose = (name, texts, ariaLabel) => el("select", {name, ariaLabel}, ...choices[name].map(v => new Option(texts[v], v, false, v === settings[name])));
