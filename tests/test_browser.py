@@ -1,4 +1,5 @@
 """The website in a real Chrome (headless), on a temporary database. Skipped when Chrome is missing."""
+import sys
 import tempfile
 import threading
 import unittest
@@ -198,6 +199,7 @@ class Rows(Site):
         settings.store(self.con, {"skills": ["Java", "Python"]})
         self.page.goto(self.url)
         self.tab("For me").click()
+        self.page.keyboard.press("m")
         expect(self.page.locator("#list h2")).to_have_text(["Uses your skills1", "Hours not stated1", "Pages to check1"])
         expect(self.page.locator("#list .job b")).to_have_text(["Backend Intern", "Web Intern", "Initech"])
         expect(self.page.locator("#list .fits")).to_have_text(["Asks for Java and Python"])
@@ -218,12 +220,54 @@ class Texts(Site):
         self.assertEqual(self.page.evaluate("async () => (await fetch('/api/text?key=nothing')).status"), 404)
 
 
+class ForMe(Site):
+    def test_only_sure_jobs_count_and_the_rest_is_one_key_away(self):
+        now = datetime.now().isoformat(timespec="seconds")
+        for id, title, posted, kw in (("1", "Java Intern", now[:10], {}), ("2", "Old Java Intern", "2020-01-01", {}), ("3", "Web Intern", now[:10], {"mode": "remote", "location": "Remote"})):
+            db.upsert(self.con, Job("s", id, f"https://x.y/{id}", title, f"Acme {id}", **{"location": "Cluj-Napoca", **kw}, posted=posted), now)
+        self.answered()
+        page, rows = self.page, self.page.locator("#list .job b")
+        page.goto(self.url)
+        expect(page.locator("#count")).to_have_text("1 for me")
+        expect(rows).to_have_text(["Java Intern"])
+        expect(page.locator("#rest")).to_contain_text("2 more to check first")
+        page.keyboard.press("m")
+        expect(rows).to_have_text(["Java Intern", "Web Intern", "Old Java Intern"])
+        expect(page.locator("#list [aria-selected=true] b")).to_have_text("Web Intern")
+        expect(page.locator("#count")).to_have_text("1 for me")
+        page.keyboard.press("m")
+        expect(rows).to_have_text(["Java Intern"])
+
+
+class ScanNow(Site):
+    def test_the_button_scans_and_shows_what_was_found(self):
+        folder = config.DB_PATH.parent  # the stand-in for a scan writes here, and nobody's real scan is looked at
+        code = ("import sys,time\nfrom datetime import datetime\nfrom jobscraper import db\nfrom jobscraper.model import Job\n"
+                "con = db.connect(sys.argv[1]); now = datetime.now().isoformat(timespec='seconds')\ntime.sleep(1)\n"
+                "db.upsert(con, Job('s', '1', 'https://x.y/1', 'Java Intern', 'Acme', 'Cluj-Napoca'), now); db.record_run(con, 's', now, 1, True)")
+        for p in (mock.patch.object(config, "ROOT", folder), mock.patch.object(web, "_scan", (None, "")),
+                  mock.patch.object(web, "SCAN", ["env", f"PYTHONPATH={Path(web.__file__).parent.parent}", sys.executable, "-c", code, str(config.DB_PATH)])):
+            p.start()
+            self.addCleanup(p.stop)
+        self.answered()
+        page = self.page
+        page.goto(self.url)
+        page.locator("#first button").click()
+        expect(page.locator("#first")).to_contain_text("Scanning")
+        self.assertEqual(page.evaluate("async () => (await fetch('/api/scan', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})).status"), 400)
+        web._scan[0].wait(10)
+        page.evaluate("watchScan()")  # now, not at the next look
+        expect(page.locator("#toast")).to_contain_text("Scan done: 1 new for you")
+        expect(page.locator("#list .job b")).to_have_text(["Java Intern"])
+
+
 class Lists(Site):
     def test_a_job_added_by_hand_is_the_open_one_and_filters_do_not_hide_it(self):
         self.job("Java Intern", mode="remote")
         self.answered({"name": "Remote", "filters": {"mode": "remote"}})
         page = self.page
         page.goto(self.url)
+        self.page.wait_for_selector("#list .job")
         for key in "2s27":  # one saved before, and a filter on where you look for jobs
             page.keyboard.press(key)
         page.keyboard.press("4")
@@ -238,6 +282,7 @@ class Lists(Site):
         self.job("Java Intern")
         self.answered()
         self.page.goto(self.url)
+        self.page.wait_for_selector("#list .job")
         self.page.keyboard.press("2")
         for button in (self.page.get_by_role("button", name="Save", exact=True), self.page.get_by_role("button", name="Undo", exact=True)):
             button.click()
@@ -249,6 +294,7 @@ class Lists(Site):
         self.answered()
         page, count = self.page, self.page.locator("#count")
         page.goto(self.url)
+        self.page.wait_for_selector("#list .job")
         for key in "2dds":
             page.keyboard.press(key)
         expect(count).to_have_text("0 for me")
@@ -271,6 +317,7 @@ class Lists(Site):
             self.job(f"Java Intern {n}", f"2026-12-0{9 - n}")
         self.answered()
         self.page.goto(self.url)
+        self.page.wait_for_selector("#list .job")
         for key in ("2", "ArrowDown", "ArrowDown", "4", "2"):
             self.page.keyboard.press(key)
         expect(self.page.locator("#list [aria-selected=true] b")).to_have_text("Java Intern 2")
@@ -317,6 +364,7 @@ class OwnFilters(Site):
     def test_number_keys_put_own_filters_on_and_off_in_any_list(self):
         self.answered({"name": "Remote", "filters": {"mode": "remote"}}, {"name": "Java", "filters": {"tech": "Java"}})
         self.page.goto(self.url)
+        self.page.wait_for_selector("#list .job")
         self.page.keyboard.press("2")
         expect(self.rows).to_have_count(2)
         self.page.keyboard.press("7")
@@ -331,6 +379,7 @@ class OwnFilters(Site):
     def test_after_picking_with_the_mouse_the_keys_go_back_to_the_jobs(self):
         self.answered()
         self.page.goto(self.url)
+        self.page.wait_for_selector("#list .job")
         self.page.keyboard.press("2")
         self.filter("Hours").click()
         self.filter("Hours").locator("option", has_text="not stated").click()
@@ -346,6 +395,7 @@ class OwnFilters(Site):
     def test_the_sentence_works_from_the_keyboard(self):
         self.answered()
         self.page.goto(self.url)
+        self.page.wait_for_selector("#list .job")
         self.page.keyboard.press("2")
         self.page.keyboard.press("f")
         expect(self.filter("Work mode")).to_be_focused()

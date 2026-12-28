@@ -198,6 +198,12 @@ class Classify(unittest.TestCase):
             row = classify(job("Software Intern", "India", mode="remote", region="IN", description=text))
             self.assertEqual(row["eligible"], expected, text)
 
+    def test_a_title_that_names_a_far_place_is_for_people_there(self):
+        anyone = "We hire people from anywhere."
+        for title, region, want in (("QA Interns - Pokhara, Nepal", "NP", "restricted"), ("Support Engineer Intern (Seattle, WA)", "", "restricted"),
+                                    ("Data Intern, India or Europe", "", "unclear"), ("Software Intern, OR tools", "", "unclear"), ("Data Intern", "IN", "unclear")):
+            self.assertEqual(classify(job(title, region, mode="remote", region=region, description=anyone))["eligible"], want, title)
+
     def test_remote_eligibility(self):
         us = job("Software Intern", "United States", mode="remote")
         self.assertEqual(classify(us)["eligible"], "restricted")

@@ -149,6 +149,11 @@ OPEN_TEXT = rx(rf"\bhir(?:e|es|ing) (?:(?:people|talent|remotely) )?(?:from |in 
                r"|\bremote ?[(,:/-]+ ?(?:global|worldwide|anywhere|europe|emea)\b(?! (?:in|within) (?!(?:the )?(?:world|europe)))|\bopen worldwide"
                rf"|\b(?:students|candidates|applicants|researchers)[^.]{{0,40}} {_ANYWHERE} (?:are|can|may)\b"
                r"|available from: (?:europe|emea|worldwide|anywhere)|fully remote (?:in|within|across) europe")
+# Countries in a title, outside the EU: there the job is for people who live in them.
+TITLE_ABROAD = rx(r"\b(?:nepal|india|pakistan|bangladesh|sri lanka|indonesia|philippines|malaysia|singapore|vietnam|thailand|china|hong kong|taiwan|japan|korea"
+                  r"|nigeria|kenya|ghana|egypt|morocco|south africa|usa|united states|canada|mexico|brazil|argentina|colombia|chile|peru|australia|new zealand"
+                  r"|united kingdom|uk|london|dubai|uae|saudi arabia|israel|turkey)\b")
+US_CITY = rx(r"[a-z], (?:AZ|CA|CO|CT|FL|GA|IL|MA|MD|MI|MN|MO|NC|NJ|NV|NY|OH|PA|TN|TX|UT|VA|WA|WI)\b")  # "Seattle, WA"; states that are also words are left out
 LIMITED = rx(r"(?:must|only)[^.]{0,30} (?:reside|live|located|based)\b(?![^.]{0,40}(?:europe|romania))"
              r"|(?:authori[sz]\w+|eligible|right) to work\b|(?:ready|willing|able|have) to relocate|enrolled[^.]{0,80} in the (?:us|u\.s\.|united states|uk)\b")
 UBB_NOTICE = "UBB announcement"  # company name we give the faculty's own posts; always shown
@@ -262,10 +267,13 @@ def eligibility(job: Job) -> str:
     if US_ONLY.search(norm(job.description)):
         return "restricted"
     where = norm(job.region or job.location).strip()
-    if where in NO_PLACE:
-        return "unclear"
     if OPEN_REGION.search(where):
         return "yes"
+    title = norm(job.title)
+    if (TITLE_ABROAD.search(title) or US_CITY.search(job.title)) and not OPEN_REGION.search(title):
+        return "restricted"  # "QA Interns - Pokhara, Nepal", with no country or "we hire globally" elsewhere
+    if where in NO_PLACE:
+        return "unclear"
     text = norm(f"{job.title}. {job.description}")  # some are labelled India, with "we hire globally" at the end of the text
     return "unclear" if work_mode(job) == "remote" and OPEN_TEXT.search(text) and not LIMITED.search(text) else "restricted"
 

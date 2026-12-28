@@ -42,6 +42,11 @@ On the website's Settings tab (it opens by itself the first time):
   and also run while the website is closed. Log: `journalctl --user -u internships-scan -u internships-quick`.
   Turn them off there before you delete this folder.
 
+New and For me count only recent jobs you can clearly apply to. Company pages, jobs that don't say who can apply and old ones wait
+behind "more to check first" (key M).
+
+"Scan now", at the bottom of the list, reads every site: about 15 minutes, and you can go on using the page.
+
 Filters are the underlined words above the list. To keep some for later, press "Save these filters": they get a name and a key (7, 8, 9, 0).
 Press `?` on the website for all keys.
 

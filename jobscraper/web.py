@@ -1,8 +1,12 @@
 """The website: browse internships and track applications. Runs only on this computer (python -m jobscraper web)."""
 import errno
+import fcntl
 import json
+import os
 import re
 import sqlite3
+import subprocess
+import sys
 import time
 import webbrowser
 from datetime import date, datetime, timedelta
@@ -14,6 +18,7 @@ from urllib.parse import unquote
 from . import config, db, schedule, settings
 from .classify import HIDDEN, UNPAID, describe, drop_reason, hidden, norm, worth_a_look
 from .model import Job
+from .sources import SOURCES
 
 PAGE = Path(__file__).with_name("web.html")
 FONTS = {f"/fonts/{f.name}": f for f in PAGE.with_name("fonts").glob("*.woff2")}
@@ -190,6 +195,40 @@ def change_settings(con: sqlite3.Connection, d: dict) -> None:
     settings.store(con, d)
 
 
+SCAN = [sys.executable, "-u", "-m", "jobscraper"]
+_starting = Lock()
+_scan: tuple = (None, "")  # the scan started from the website, and when
+
+
+def scanning() -> bool:
+    if _scan[0] and _scan[0].poll() is None:
+        return True
+    lock = os.open(config.ROOT, os.O_RDONLY)  # an automatic scan, or one from a terminal, holds it (see __main__.py)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(lock)
+
+
+def scan_state(con: sqlite3.Connection) -> dict:
+    """site: how many sites our own scan has begun to read."""
+    child, since = _scan
+    ours = bool(child) and child.poll() is None
+    site = con.execute("SELECT COUNT(*) FROM runs WHERE started >= ?", (since,)).fetchone()[0] if ours else 0
+    return {"scanning": scanning(), "site": site, "sites": len(SOURCES), "failed": bool(child and child.poll())}
+
+
+def start_scan(_con: sqlite3.Connection, _d: dict) -> None:
+    global _scan
+    with _starting:
+        if scanning():
+            raise ValueError("a scan is already running")
+        _scan = subprocess.Popen(SCAN, cwd=config.ROOT), datetime.now().isoformat(timespec="seconds")
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code: int, body: bytes, kind: str = "application/json") -> None:
         self.send_response(code)
@@ -209,11 +248,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in FONTS:
             return self.reply(200, FONTS[self.path].read_bytes(), "font/woff2")
         key = unquote(self.path.removeprefix(TEXT)) if self.path.startswith(TEXT) else None
-        if key is None and self.path not in ("/api/jobs", "/api/settings"):
+        if key is None and self.path not in ("/api/jobs", "/api/settings", "/api/scan"):
             return self.reply(404, b"{}")
         con = db.connect(str(config.DB_PATH))
         try:
-            data = {"text": job_text(con, key)} if key is not None else settings.load(con) if self.path == "/api/settings" else {"jobs": light_rows(con), **db.scan_info(con), "had": HAD, "settings": settings.load(con), "choices": settings.CHOICES}
+            data = {"text": job_text(con, key)} if key is not None else scan_state(con) if self.path == "/api/scan" else settings.load(con) if self.path == "/api/settings" else {"jobs": light_rows(con), **db.scan_info(con), "had": HAD, "settings": settings.load(con), "choices": settings.CHOICES}
         finally:
             con.close()
         self.reply(200 if data.get("text", "") is not None else 404, json.dumps(data, ensure_ascii=False).encode())
@@ -222,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
         # Another website open in the browser can't send JSON here without asking first, and we never say yes.
         if self.headers.get("Host") not in HOSTS or self.headers.get("Content-Type") != "application/json":
             return self.reply(403, b"{}")
-        action = {"/api/save": save, "/api/add": add, "/api/settings": change_settings}.get(self.path)
+        action = {"/api/save": save, "/api/add": add, "/api/settings": change_settings, "/api/scan": start_scan}.get(self.path)
         size = int(self.headers.get("Content-Length") or 0)
         if not action or size > 100_000:
             return self.reply(404, b"{}")

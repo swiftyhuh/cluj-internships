@@ -85,7 +85,9 @@
   .can { cursor:text; } main .can:hover { text-decoration:underline dotted #5b6472; text-underline-offset:4px; } main #text.can:hover { text-decoration:none; }
   [contenteditable] { outline:2px solid var(--accent); outline-offset:4px; border-radius:3px; cursor:text; } .job b[contenteditable] { display:block; }
   .empty { margin:8px 0; padding:14px; color:var(--soft); } .empty button { padding:0; color:var(--accent); font-weight:600; }
-  footer { padding:10px 14px 0; font-size:13px; display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 16px; } footer button { padding:0; } footer button:hover { color:var(--ink); }
+  #rest { margin-top:6px; padding:9px 14px 10px; border-radius:12px; background:var(--panel); text-align:left; font-size:14px; } #rest:hover { background:var(--key); } #rest[hidden] { display:none; }
+  #rest b { color:var(--accent); font-weight:600; } #rest span { display:block; color:var(--soft); font-size:13px; }
+  footer { padding:10px 14px 0; font-size:13px; display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 16px; } footer button { padding:0; } footer button:hover { color:var(--ink); } #scan button { color:var(--accent); font-weight:500; }
   footer p { margin:0; }
 
   #panel[hidden] { display:none; }
@@ -175,6 +177,7 @@
     <div id="tabkeys" class="words"></div>
   </div>
   <div id="list" role="listbox" tabindex="0" aria-label="Internships"><p class="empty">Loading your internships</p></div>
+  <button id="rest" title="Key M" aria-controls="list" hidden><b></b><kbd aria-hidden="true">M</kbd><span>company pages, not clear if you can apply, over a month old</span></button>
   <footer class="soft"></footer>
 </section>
 <section id="panel"><main tabindex="-1"></main></section>
@@ -283,12 +286,14 @@ function match(j) {
 // Clearing the trash only hides what was in it: a job we forgot would come back with the next scan.
 let cleared = localStorage.getItem("cleared") || "";
 // Section titles in the order they are shown. After the ones that ask for your skills, part-time: it has to fit next to university.
-const MATCH = "Uses your skills", PAGES = "Pages to check", PART = "Part-time", NO_HOURS = "Hours not stated", FULL = "Full-time", LANGUAGE = "Needs another language", NO_COUNTRY = "Country not stated, check first", MANY = "In several cities, check for Cluj",
+const MATCH = "Uses your skills", PAGES = "Pages to check", PART = "Part-time", NO_HOURS = "Hours not stated", FULL = "Full-time", LANGUAGE = "Needs another language", UNSURE = "Not clear if you can apply", MANY = "In several cities, check for Cluj",
       OLD = "Posted over a month ago", ELSEWHERE = "Only for people in other countries", NUDGE = "Time to follow up", SILENT = `No answer in ${GHOSTED} days, probably ghosted`, DELETED = "Latest deleted";
 // Headings of the "Left out" tab, by why a job is there.
 const LEFT = {"it's closed": "Closed", "it doesn't look like CS": "Doesn't look like computer science", "it's not in Cluj or remote": "On-site in another city or country", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
 const RULED = Object.fromEntries(RULES.map(([, text, heading]) => [text, heading]));  // removed by an answer of yours
-const SECTIONS = [MATCH, PART, NO_HOURS, FULL, PAGES, NO_COUNTRY, MANY, OLD, ...Object.values(RULED), ...Object.values(LEFT), LEFT_OTHER, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
+const SECTIONS = [MATCH, PART, NO_HOURS, FULL, PAGES, UNSURE, MANY, OLD, ...Object.values(RULED), ...Object.values(LEFT), LEFT_OTHER, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
+// New and For me count only the jobs you can surely apply to. The rest waits behind a button: it is never dropped.
+const TO_CHECK = [PAGES, UNSURE, MANY, OLD], sure = j => !TO_CHECK.includes(j.section);
 const lastWord = j => j.contact_on > j.applied_on ? j.contact_on : j.applied_on;  // applied, followed up or heard back
 const waited = j => WAITING.includes(j.status) && lastWord(j) ? days(lastWord(j)) : 0;
 const due = j => !j.deleted && waited(j) >= FOLLOW_UP;
@@ -301,10 +306,10 @@ function section(j) {
   if (!j.status && why(j)) return RULED[why(j)];
   if (j.langs.length) return LANGUAGE;
   if (!j.status && j.page) return PAGES;
-  if (j.asks.length) return MATCH;
   if (!j.status && j.posted && days(j.posted) > 30) return OLD;
-  if (j.eligible === "unclear") return NO_COUNTRY;
+  if (j.eligible === "unclear" || j.doubt) return UNSURE;
   if (j.many_cities) return MANY;
+  if (j.asks.length) return MATCH;
   return j.time.includes("part") ? PART : j.time === "full-time" ? FULL : NO_HOURS;
 }
 // Only "what fits me best" has section titles; the others are one plain list. Jobs without the value go last.
@@ -328,7 +333,7 @@ const FILTERS = {
   posted: ["Posted", "posted", "at any time", {1: "in the last 24 hours", 3: "in the last 3 days", 7: "in the last week", 30: "in the last month"}, true],
 };
 
-let jobs = [], view = 0, shown = [], current = null, undos = [], picked = {}, more = false, last = "", kept = [picked, {}], spot = {};  // last: the own filter pressed last; kept: the filters of the lists where you look for jobs, and of your own jobs; spot: the open job of each list
+let jobs = [], view = 0, shown = [], current = null, undos = [], picked = {}, more = false, unfolded = false, last = "", kept = [picked, {}], spot = {};  // last: the own filter pressed last; kept: the filters of the lists where you look for jobs, and of your own jobs; spot: the open job of each list
 
 const TRACKED = ["status", "notes", "applied_on", "contact_on", "edits", "deleted"];
 const snap = j => Object.fromEntries(TRACKED.map(k => [k, j[k]]));
@@ -413,7 +418,6 @@ function drawTabs(counts) {
 
 const base = () => jobs.filter(VIEWS[view][1]);
 function empty() {
-  if (!jobs.length) return "No internships yet. To look for some, run in this folder: uv run python -m jobscraper";
   if (![0, tab("For me")].includes(view)) return EMPTY[VIEWS[view][0]];
   const open = jobs.filter(j => !j.status && !j.deleted && !never(j) && j.eligible !== "restricted");
   if (view === 0 && open.some(mine)) return visit.first ? "This is your first visit. Jobs found from now on show up here; the ones found so far are in For me." : EMPTY.New;
@@ -426,12 +430,12 @@ function rowOf(j) {
   const age_ = age((sort === "found" ? j.first_seen : sort === "posted" ? j.posted : when(j)).slice(0, 10));
   const title = field("b", j, "title");
   if (pick(j)) title.prepend(el("i", {role: "img", title: j.notes, ariaLabel: "Worth applying", textContent: "★"}));
-  if (j.page) return [title, el("div", {textContent: j.page}), el("span", {className: "age", textContent: age_})];
+  if (j.page) return [title, el("div", {textContent: j.page.replace(", check if it's open", "")}), el("span", {className: "age", textContent: age_})];
   const place = texts(j, "where"), hours = j.time !== "unknown" && j.time;
   return [title, el("span", {className: "age", textContent: age_}),
     el("div", {}, field("span", j, "company"), place ? ", " : null, place ? field("span", j, "where") : null, hours ? ", " + hours : null),
     j.asks.length ? el("div", {className: "fits", textContent: `Asks for ${and(j.asks)}`})
-      : j.doubt ? el("div", {textContent: "Check who can apply"}) : null];
+      : null];
 }
 // "Everything" has 1700 rows: one is made again only when its job or the order changed.
 function rowFor(j) {
@@ -450,12 +454,18 @@ function drawAhead(all) {
 }
 function render() {
   const inView = base();
-  shown = inView.filter(passes).sort(SORTS[sort][1]);
-  const counts = VIEWS.map(([, test]) => jobs.filter(test).length);
+  const finding = view <= tab("For me"), all = inView.filter(passes).sort(SORTS[sort][1]);
+  const fit = finding ? all.filter(sure) : all, rest = finding ? all.filter(j => !sure(j)) : [];
+  shown = unfolded ? [...fit, ...rest] : fit;
+  const total = finding ? inView.filter(sure).length : inView.length;
+  const counts = VIEWS.map(([, test], i) => jobs.filter(j => test(j) && (i > tab("For me") || sure(j))).length);
   localStorage.setItem("counts", JSON.stringify(counts));
   drawTabs(counts);
 
-  $("#count").replaceChildren(el("span", {textContent: shown.length}), (shown.length < inView.length ? ` of ${inView.length} ` : " ") + VIEWS[view][2]);
+  $("#count").replaceChildren(el("span", {textContent: fit.length}), (fit.length < total ? ` of ${total} ` : " ") + VIEWS[view][2]);
+  $("#rest").hidden = !rest.length;
+  $("#rest").ariaExpanded = unfolded;
+  $("#rest").firstChild.textContent = unfolded ? `Hide the ${rest.length} to check first` : `${rest.length} more to check first`;
   $("#list [aria-selected=true]")?.setAttribute("aria-selected", "false");  // the rows are used again
   drawOwn();
   const list = [], sizes = Object.groupBy(shown, j => j.section);
@@ -464,7 +474,7 @@ function render() {
     if (sort === "best" && j.section !== part) list.push(el("h2", {role: "presentation", className: j.section === NUDGE ? "act" : ""}, part = j.section, el("span", {textContent: sizes[part].length})));
     list.push(rowFor(j));
   }
-  if (!list.length) list.push(el("p", {className: "empty"}, inView.length ? "Nothing matches your search and filters. " : empty() || "Nothing here. The next scan may find some.",
+  if (!list.length) list.push(!jobs.length ? noJobs() : rest.length ? el("p", {className: "empty", textContent: "No job here is sure to fit. The ones below may, if you check them first."}) : el("p", {className: "empty"}, inView.length ? "Nothing matches your search and filters. " : empty() || "Nothing here. The next scan may find some.",
                                  inView.length ? el("button", {textContent: "Clear them", onclick: () => { for (const k in picked) delete picked[k]; $("#q").value = ""; renderFilters(); render(); toList(); }}) : null));
   const from = byMouse && places();
   $("#list").replaceChildren(...list);
@@ -664,7 +674,7 @@ function select(j, open) {
 
   $("main").replaceChildren(...[
     el("button", {id: "back", onclick: closeJob}, "Back to list"),
-    field("h1", j, "title"), j.page ? el("p", {id: "company", textContent: upper(j.page.replace(/^has an /, ""))}) : Object.assign(field("p", j, "company"), {id: "company"}),
+    field("h1", j, "title"), j.page ? el("p", {id: "company", textContent: upper(j.page)}) : Object.assign(field("p", j, "company"), {id: "company"}),
     drawFacts(j), ...drawAlerts(j), drawActions(j), drawTracking(j),
     Object.assign(field("div", j, "description"), {id: "text"})].filter(Boolean));
   $("main").scrollTop = 0;
@@ -697,9 +707,9 @@ function drawFacts(j) {
       ["Posted", "Apply by", "Found on"].includes(k) ? el("dd", {textContent: v}) : field("dd", j, k.toLowerCase(), v))));
 }
 function drawAlerts(j) {
-  const alerts = [j.scan_note, !j.status && j.eligible !== "restricted" && why(j) && `Not in your lists because ${why(j)}. Save it if that's wrong.`,
+  const alerts = [j.scan_note, j.doubt && "Something in the text may rule you out: a country you must be in, or a degree.", !j.status && j.eligible !== "restricted" && why(j) && `Not in your lists because ${why(j)}. Save it if that's wrong.`,
                   j.no_city && "Somewhere in Romania: the city isn't stated.", j.many_cities && "Posted more than once, maybe in several cities, and only one is shown here. Check if Cluj is another.", j.closed && "No longer listed on the site where it was found.", j.langs.length && `Asks for ${j.langs.join(" and ")}.`,
-                  j.eligible === "restricted" && `Only for people in ${j.region || j.place}.`, !j.tracked && j.eligible === "unclear" && (j.place === "Not stated" ? "Doesn't say which countries can apply." : `Labelled ${j.region || j.place}, but the text says anyone can apply. Check first.`)];
+                  j.eligible === "restricted" && `Only for people in ${j.region || (j.place === "Not stated" ? "another country, by its title" : j.place)}.`, !j.tracked && j.eligible === "unclear" && (j.place === "Not stated" ? "Doesn't say which countries can apply." : `Labelled ${j.region || j.place}, but the text says anyone can apply. Check first.`)];
   const paragraphs = alerts.filter(Boolean).map(a => el("p", {className: "alert", textContent: a}));
   if (awaiting(j)) paragraphs.push(el("p", {className: "wait", textContent: `${j.contact_on > j.applied_on ? "Last contact" : "You applied"} ${ago(lastWord(j))}. ` +
       (waited(j) >= GHOSTED ? "They probably won't answer." : due(j) ? "Send a short follow-up." : `Follow up in ${FOLLOW_UP - waited(j)} days if they don't answer.`)}));
@@ -907,6 +917,15 @@ $("#sort").onchange = e => {
 };
 $("#toast button").onclick = takeBack;
 $("#add").onclick = openAdd;
+// Open: go to the first job to check. Closed: render() goes back to a sure one.
+function toggleRest() {
+  if ($("#rest").hidden) return;
+  unfolded = !unfolded;
+  if (unfolded) { document.body.classList.remove("reading"); render(); const first = shown.find(j => !sure(j)); select(first); (first.row.previousElementSibling || first.row).scrollIntoView({block: "start"}); }
+  else render();
+  toList();
+}
+$("#rest").onclick = toggleRest;
 const toList = () => $(document.body.classList.contains("reading") && innerWidth <= 1080 ? "main" : "#list").focus({preventScroll: true});  // in half a window the open job covers the list
 // Enter and Escape: into the job's text (where Space and Page Down scroll) and back. In a half-screen window only one of the two is in view.
 function openJob() {
@@ -956,7 +975,7 @@ function boxKeys(box, e) {
   return true;
 }
 const KEYS = {"Up, Down": "previous and next job", "Left, Right": "previous and next list", "1 to 6": "a list of the top row", "7 to 0": "your own filters", "Enter, Esc": "read the job, back to the list",
-              O: "open the posting", S: "save", A: "applied", D: "delete", U: "take back", "C, G, R": "in Applications: followed up, ghosted, rejected", Z: "search", F: "filters", B: "sort", ",": "settings"};
+              O: "open the posting", S: "save", A: "applied", D: "delete", U: "take back", "C, G, R": "in Applications: followed up, ghosted, rejected", Z: "search", F: "filters", M: "in New and For me: the jobs to check first", B: "sort", ",": "settings"};
 $("#help dl").append(...Object.entries(KEYS).map(([k, text]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: text}))));
 const openHelp = () => $("#help").showModal();
 document.onkeydown = e => {
@@ -971,7 +990,7 @@ document.onkeydown = e => {
   const step = {ArrowDown: 1, j: 1, ArrowUp: -1, k: -1}[e.key];
   const marks = current?.deleted ? {c: clearTrash} : WAITING.includes(current?.status) ? {c: followUp, g: () => mark("ghosted"), r: () => mark("rejected")}
                                                   : {s: () => mark("saved"), a: () => mark("applied")};
-  const key = {...marks, d: bin, Delete: bin, u: takeBack, z: () => $("#q").focus(), "/": () => $("#q").focus(), f: openFilters, b: openSort, ",": openSetup, "?": openHelp,
+  const key = {...marks, d: bin, Delete: bin, u: takeBack, z: () => $("#q").focus(), "/": () => $("#q").focus(), f: openFilters, b: openSort, ",": openSetup, "?": openHelp, m: toggleRest,
                ArrowRight: () => go((view + 1) % VIEWS.length), ArrowLeft: () => go((view + VIEWS.length - 1) % VIEWS.length),
                o: () => $(".actions a")?.click(), Escape: () => asking ? closeAsk() : closeJob(), Enter: e.target.closest("button, a, summary") ? null : openJob}[e.key];
   if (step) { const j = shown[shown.indexOf(current) + step]; if (j) select(j); }
@@ -995,7 +1014,7 @@ async function load() {
     j = {status: "", notes: "", applied_on: "", contact_on: "", edits: {}, deleted: "", ...j, n, place: named(j.place), region: named(j.region)};
     // A company's own internship page, watched by the scan (companies.py): it isn't a job, so the company is its title.
     const [, page] = j.title.match(/^Software internship page, (.+)/) || [];
-    if (page) { j.page = page.startsWith("new text") ? `internship page, ${page}` : "has an internship page, check if it's open"; j.title = j.company || "Company not stated"; }
+    if (page) { j.page = page.startsWith("new text") ? `internship page, ${page}` : "internship page, check if it's open"; j.title = j.company || "Company not stated"; }
     j.langs = j.langs.filter(l => !settings.langs.includes(l));
     j.title = j.title.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, "");
     if (j.description != null) j.description = clean(j.description);
@@ -1003,16 +1022,69 @@ async function load() {
     return j;
   });
   const added = jobs.filter(j => j.scan_note), missed = added.filter(j => j.scan_note !== data.had).length;
-  $("footer").replaceChildren(...(added.length ? [el("p", {textContent: `Added by hand: ${added.length}, missed by our scan: ${missed}`})] : []), el("p", {textContent: data.scanned ? "Last scan " + new Date(data.scanned).toLocaleString("en-GB", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}) : "No scan yet"}),
+  $("footer").replaceChildren(...(added.length ? [el("p", {textContent: `Added by hand: ${added.length}, missed by our scan: ${missed}`})] : []), el("p", {id: "scan"}),
                               el("button", {onclick: openHelp}, "Keys", el("kbd", {ariaHidden: "true", textContent: "?"})));
+  scanned = data.scanned;
+  drawScan();
   $("#trouble").textContent = data.warnings.join(", ");
 }
-const start = () => jobs.some(VIEWS[0][1]) ? 0 : 1;  // New, or For me when there's nothing new
+// Scan now: the website starts the same scan as the terminal, then asks how far it is.
+let scan = {}, scanned = "", watching = 0;
+function progress() {
+  return !scan.site ? "Scanning" : scan.site < scan.sites ? `Scanning, site ${scan.site} of ${scan.sites}` : "Scanning, checking which jobs are still open";
+}
+function drawScan() {
+  const last = scanned ? "Last scan " + new Date(scanned).toLocaleString("en-GB", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}) : "No scan yet";
+  $("#scan")?.replaceChildren(...(scan.scanning ? [progress()] : [last + "\u2003", el("button", {title: "Reads every site. Takes about 15 minutes; you can go on using the page.", onclick: scanNow}, "Scan now")]));
+  $("#first")?.replaceChildren(...firstScan());
+}
+const firstScan = () => scan.scanning ? [`${progress()}. The first jobs show up here in a minute or two.`]
+  : ["No internships yet. A scan reads the job sites and takes about 15 minutes. ", el("button", {onclick: scanNow}, "Scan now")];
+const noJobs = () => el("p", {className: "empty", id: "first"}, ...firstScan());
+async function scanNow() {
+  try { await post("/api/scan", {}); }
+  catch (e) { toast(`Not started: ${e.message}`); }
+  toList();
+  watchScan();
+}
+const busy = () => !$("#setup").hidden || $("dialog[open]") || asking || document.activeElement.matches("input, textarea, select, [contenteditable]");
+async function watchScan() {
+  clearTimeout(watching);
+  const was = scan.scanning;
+  let now;
+  try { now = await (await fetch("/api/scan")).json(); } catch { now = {}; }
+  const done = was && !now.scanning;
+  if (done && busy()) return watching = setTimeout(watchScan, 3000);  // don't change the list under someone's hands
+  scan = now;
+  drawScan();
+  if (done) {
+    if (scan.failed) return toast("The scan stopped with an error. The terminal of the website says why.");
+    const had = new Set(jobs.map(j => j.key));
+    await reload();
+    const n = jobs.filter(j => !had.has(j.key) && mine(j) && sure(j)).length;
+    toast(`Scan done: ${n} new for you`);
+  } else if (scan.scanning) {
+    if (jobs.length < 200 && scan.site > 1 && !busy()) await reload();  // a first scan: show jobs as they come
+    watching = setTimeout(watchScan, jobs.length < 200 ? 15000 : 4000);
+  }
+}
+// The jobs again, with the same one open.
+async function reload() {
+  const old = current, top = $("main").scrollTop;
+  await load();
+  spot = {};
+  current = jobs.find(j => j.key === old?.key) || null;
+  if (current) current.description ??= old.description;
+  renderFilters();
+  render();
+  if (current?.key === old?.key) $("main").scrollTop = top;
+}
+const start = () => jobs.some(j => VIEWS[0][1](j) && sure(j)) ? 0 : 1;  // New, or For me when there's nothing new
 newVisit();
 renderFilters();  // the sentence, before the jobs are here
 view = VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : 0;
 drawTabs(JSON.parse(localStorage.getItem("counts")) || []);
-load().then(() => { go(VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : start(), true); if (!settings.asked) openSetup(); drawAhead(jobs.filter(VIEWS[tab("Everything")][1])); })
+load().then(() => { go(VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : start(), true); if (!settings.asked) openSetup(); drawAhead(jobs.filter(VIEWS[tab("Everything")][1])); watchScan(); })
       .catch(() => $("#list").replaceChildren(el("p", {className: "empty", textContent: "Couldn't load your internships. Restart the site and refresh this page."})));
 </script>
 </body>
