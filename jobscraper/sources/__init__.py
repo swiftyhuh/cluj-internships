@@ -20,5 +20,7 @@ SOURCES = {
 }
 if config.LINKEDIN:
     SOURCES["linkedin"] = linkedin.fetch
+# Read over plain HTTP: they run beside the ones that share the one browser window.
+NO_BROWSER = {"remotive", "remoteok", "jobicy", "arbeitnow", "himalayas", "testdevjobs", "freehire", "ubb"}
 # These only read the first pages of their results, so a job they no longer return isn't necessarily closed.
 PARTIAL = {"himalayas", "indeed", "linkedin", "mhp"}

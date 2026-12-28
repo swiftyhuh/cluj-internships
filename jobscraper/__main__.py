@@ -3,12 +3,13 @@ import fcntl
 import os
 import subprocess
 import sys
+import threading
 import traceback
 from datetime import datetime, timedelta
 
 from . import config, db, links, web
 from .fetch import Browser, login
-from .sources import PARTIAL, SOURCES
+from .sources import NO_BROWSER, PARTIAL, SOURCES
 
 EXAMPLES = """examples:
   internships                                     open the website, from any folder (same as: python -m jobscraper web)
@@ -20,6 +21,32 @@ EXAMPLES = """examples:
   uv run python -m jobscraper --show              watch the browser while it scrapes
   uv run python -m jobscraper links               only check that the jobs you could take are still open
   uv run python -m jobscraper login               open the browser profile to sign in to job sites by hand"""
+
+
+def scan(con, browser, name: str, run_started: str) -> str:
+    """Read one site and save its jobs. Returns a warning, '' if all went well."""
+    print(f"[{name}]")
+    if name == "linkedin" and db.last_run(con, name) > (datetime.now() - timedelta(hours=20)).isoformat():
+        print("    linkedin: already ran today; skipped to protect your account")
+        return ""
+    usual, saved, failed = db.usual_count(con, name), 0, True
+    db.record_run(con, name, run_started, 0, False)
+    try:  # sources return a list or yield jobs one by one; either way each job is saved as it comes
+        for job in SOURCES[name](browser, lambda key: db.has_description(con, key)):
+            db.upsert(con, job, run_started)
+            con.commit()  # per job: never hold the write lock while a slow source waits on a site
+            saved += 1
+        failed = False
+    except Exception:  # one broken site must not stop the others; the traceback says what changed
+        traceback.print_exc()
+    # far fewer postings than usual = the site blocked us or changed, not that its jobs closed
+    # (a site with a handful of jobs can halve in a day, so there only zero is suspicious)
+    recent = config.MAX_AGE_HOURS
+    low = not recent and usual and saved < (1 if name in PARTIAL or usual < 10 else usual / 2)
+    warning = f"{name}: {'failed' if failed else 'looks broken'}, only {saved} postings" if failed or low else ""
+    db.record_run(con, name, run_started, saved, not (failed or low or recent or name in PARTIAL), warning)
+    print(f"[{name}] {saved} postings saved")
+    return warning
 
 
 def main() -> None:
@@ -39,10 +66,10 @@ def main() -> None:
     if args.scan is not None and (args.targets != ["web"] or args.scan < 1):
         ap.error("--scan goes with web and needs at least 1 hour")
     if args.targets == ["web"]:
-        scan = args.scan and subprocess.Popen([sys.executable, "-u", "-m", "jobscraper", "--hours", str(args.scan)])
+        child = args.scan and subprocess.Popen([sys.executable, "-u", "-m", "jobscraper", "--hours", str(args.scan)])
         web.serve()
-        if scan:  # the site was already open in another window: stay until the scan is done
-            scan.wait()
+        if child:  # the site was already open in another window: stay until the scan is done
+            child.wait()
         return
     bad = [t for t in args.targets if t not in SOURCES and args.targets != ["links"]]
     if bad:
@@ -58,33 +85,26 @@ def main() -> None:
         sys.exit("Another scan is running. Its jobs will show on the website; try again when it's done.")
 
     con = db.connect(str(config.DB_PATH))
-    now = datetime.now()
-    run_started = now.isoformat(timespec="seconds")
+    run_started = datetime.now().isoformat(timespec="seconds")
+    names = [] if args.targets == ["links"] else args.targets or list(SOURCES)
     warnings = []
+
+    def beside(name: str) -> None:
+        own = db.connect(str(config.DB_PATH))  # a connection belongs to one thread
+        try:
+            warnings.append(scan(own, None, name, run_started))
+        finally:
+            own.close()
+    # different sites at the same time, never two requests to one site; daemon: Ctrl+C stops them too
+    threads = [threading.Thread(target=beside, args=(n,), daemon=True) for n in names if n in NO_BROWSER]
+    for t in threads:
+        t.start()
     with Browser(headless=config.HEADLESS and not args.show) as browser:
-        for name in [] if args.targets == ["links"] else args.targets or SOURCES:
-            print(f"[{name}]")
-            if name == "linkedin" and db.last_run(con, name) > (now - timedelta(hours=20)).isoformat():
-                print("    linkedin: already ran today; skipped to protect your account")
-                continue
-            usual, saved, failed = db.usual_count(con, name), 0, True
-            db.record_run(con, name, run_started, 0, False)
-            try:  # sources return a list or yield jobs one by one; either way each job is saved as it comes
-                for job in SOURCES[name](browser, lambda key: db.has_description(con, key)):
-                    db.upsert(con, job, run_started)
-                    con.commit()  # per job: never hold the write lock while a slow source waits on a site
-                    saved += 1
-                failed = False
-            except Exception:  # one broken site must not stop the others; the traceback says what changed
-                traceback.print_exc()
-            # far fewer postings than usual = the site blocked us or changed, not that its jobs closed
-            # (a site with a handful of jobs can halve in a day, so there only zero is suspicious)
-            low = not args.hours and usual and saved < (1 if name in PARTIAL or usual < 10 else usual / 2)
-            warning = f"{name}: {'failed' if failed else 'looks broken'}, only {saved} postings" if failed or low else ""
-            warnings += [warning] if warning else []
-            db.record_run(con, name, run_started, saved,
-                          not (failed or low or args.hours or name in PARTIAL), warning)
-            print(f"[{name}] {saved} postings saved")
+        for name in names:
+            if name not in NO_BROWSER:
+                warnings.append(scan(con, browser, name, run_started))
+        for t in threads:
+            t.join()
         if not args.targets or args.targets == ["links"]:
             tracked = {job.key for job, _, t in db.tracked_jobs(con) if t["status"] or t["deleted"]}
             links.check(con, browser, [r for r in web.open_rows(con) if r["eligible"] != "restricted" and r["key"] not in tracked
@@ -92,7 +112,7 @@ def main() -> None:
 
     new = [r for r in web.open_rows(con) if r["first_seen"] >= run_started and "left_out" not in r and r["eligible"] != "restricted"]
     print(f"{len(new)} new internships open to people in Romania. See them: uv run python -m jobscraper web")
-    for w in warnings:
+    for w in filter(None, warnings):
         print(f"! {w}")
 
 

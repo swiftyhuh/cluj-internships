@@ -4,17 +4,18 @@ from datetime import datetime, timedelta
 from bs4 import BeautifulSoup
 
 from .. import config
+from ..fetch import get_text
 from ..model import Job
 from .ro_boards import _mode, _text, _time
 
 
-def fetch(browser, _have) -> list[Job]:
+def fetch(_browser, _have) -> list[Job]:
     cutoff = ((datetime.now() - timedelta(hours=config.MAX_AGE_HOURS)).strftime("%Y-%m-%d")
               if config.MAX_AGE_HOURS else "")
     jobs: dict[str, Job] = {}
     for page in range(1, 100):
         url = "https://testdevjobs.com/software-testing-jobs/" + (f"{page}/" if page > 1 else "")
-        cards = BeautifulSoup(browser.html(url) or "", "lxml").select("div.job-tile-wrapper")
+        cards = BeautifulSoup(get_text(url, delay=1.5) or "", "lxml").select("div.job-tile-wrapper")
         dates = []
         for c in cards:
             link = c.select_one("a[href^='/job/']")
