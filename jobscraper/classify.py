@@ -168,6 +168,10 @@ def is_internship(job: Job) -> bool:
     return not NOT_INTERN.search(title) and bool(labelled or INTERN.search(title))
 
 
+def not_cs(title: str) -> bool:
+    return bool(NON_CS.search(title)) and not CS_ANYWAY.search(title)
+
+
 def areas(job: Job) -> list[str]:
     title = norm(job.title)
     if NON_CS_HARD.search(title) and not CS_ANYWAY.search(title):
@@ -176,7 +180,7 @@ def areas(job: Job) -> list[str]:
     specific = [a for a in found if a != "Software (general)"]
     if specific:
         return specific
-    if NON_CS.search(title) and not CS_ANYWAY.search(title):
+    if not_cs(title):
         return []
     if found:
         return found
@@ -189,8 +193,8 @@ def areas(job: Job) -> list[str]:
 def worth_details(job: Job) -> bool:
     """Cheap check from list-page fields alone, so we only open the detail pages of plausible postings."""
     title = norm(job.title)
-    return is_internship(job) and not (NON_CS.search(title) and not CS_ANYWAY.search(title) and not any(
-        r.search(title) for a, r in TITLE_AREAS.items() if a != "Software (general)"))
+    specific = any(r.search(title) for a, r in TITLE_AREAS.items() if a != "Software (general)")
+    return is_internship(job) and (specific or not not_cs(title))
 
 
 def work_mode(job: Job) -> str:
@@ -235,9 +239,13 @@ def many_cities(job: Job) -> bool:
             and (job.region == "Romania" or bool(ROMANIA.search(norm(job.location)))))
 
 
+def maybe_cluj(job: Job) -> bool:
+    return bool(CLUJ.search(norm(job.location))) or no_city(job) or many_cities(job)
+
+
 def eligibility(job: Job) -> str:
     """Can someone living in Romania take it? yes | restricted | unclear."""
-    if CLUJ.search(norm(job.location)) or no_city(job) or many_cities(job):
+    if maybe_cluj(job):
         return "yes"
     if US_ONLY.search(norm(job.description)):
         return "restricted"
@@ -286,7 +294,7 @@ def drop_reason(job: Job) -> str:
         return UNPAID
     if not areas(job):
         return "it doesn't look like CS"
-    if place(job) != "Cluj-Napoca" and work_mode(job) != "remote" and not no_city(job) and not many_cities(job):
+    if work_mode(job) != "remote" and not maybe_cluj(job):
         return ELSEWHERE
     return ""
 
