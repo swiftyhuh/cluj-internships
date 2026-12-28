@@ -65,7 +65,7 @@
   .words button:hover { color:#dcc2ff; }
   .words button[aria-pressed=true] { color:var(--ink); font-weight:600; border-color:var(--accent); }
   .words #more, #tabkeys button { color:var(--soft); } :is(.words #more, #tabkeys button):hover { color:var(--ink); }
-  #tabkeys:empty { display:none; }
+  :is(#tabkeys, #own):empty { display:none; }
   #list { flex:1; overflow:auto; outline:none; padding-bottom:12px; mask:linear-gradient(#000 calc(100% - 28px), transparent); }
   /* the keys work on the open job: the outline goes there, not around the whole list */
   #list:focus-visible .job[aria-selected=true], #list:focus-visible .empty { outline:2px solid var(--accent); outline-offset:-2px; border-radius:12px; }
@@ -78,6 +78,7 @@
   .job div { color:var(--soft); font-size:14px; line-height:1.4; }
   .job .age { position:absolute; right:14px; top:12px; color:var(--soft); font-size:14px; font-variant-numeric:tabular-nums; }
   .job .fits, .job b.star::before { color:var(--green); } .job b.star::before { content:"★ "; }
+  .job .like { width:max-content; color:var(--accent); } .job .like:hover { color:#dcc2ff; } .job.other { margin-left:22px; }
   .job.page { padding:8px 14px 9px; contain-intrinsic-size:auto 38px; } .job.page :is(b, div) { display:inline; } .job.page b { padding:0; margin-right:12px; }
   .job:hover { background:var(--panel); }
   .job[aria-selected=true] { background:#232830; box-shadow:var(--lit), 0 3px 0 #08090b; }
@@ -294,6 +295,26 @@ const RULED = Object.fromEntries(RULES.map(([, text, heading]) => [text, heading
 const SECTIONS = [MATCH, PART, NO_HOURS, FULL, PAGES, UNSURE, MANY, OLD, ...Object.values(RULED), ...Object.values(LEFT), LEFT_OTHER, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
 // New and For me count only the jobs you can surely apply to. The rest waits behind a button: it is never dropped.
 const TO_CHECK = [PAGES, UNSURE, MANY, OLD], sure = j => !TO_CHECK.includes(j.section);
+// Some companies post nearly the same job many times. Alike: same company, and one title says no more than the other
+// ("Web Developer Intern", "Full Stack Web Development Trainee"). They share one row; key X shows them all.
+const EMPTY_WORDS = new Set("intern interns internship internships trainee traineeship apprentice apprenticeship student working i ii iii iv m f d w x h for and the of in at a to with remote paid unpaid program programme summer winter spring fall autumn months month junior".split(" "));
+function titleWords(title) {
+  const words = title.toLowerCase().replace(/\([^)]*\)?/g, " ").match(/[\p{L}+#]+/gu) || [];
+  return new Set(words.filter(w => !EMPTY_WORDS.has(w)).map(w => { for (let was; was !== w && w.length > 5;) { was = w; w = w.replace(/(?:ment|ing|ers?|s)$/, ""); } return w; }));
+}
+function alike(a, b) {
+  const [few, many] = a.words.size < b.words.size ? [a.words, b.words] : [b.words, a.words];
+  return few.size > 0 && (few.size > 1 || many.size === 1) && [...few].every(w => many.has(w));
+}
+function group(list) {  // first job of each group -> the others
+  const groups = new Map(), firsts = {};
+  for (const j of list) {
+    const same = firsts[j.company.toLowerCase()] ??= [], first = j.company && !j.page && same.find(f => alike(f, j));
+    if (first) groups.get(first).push(j);
+    else { same.push(j); groups.set(j, []); }
+  }
+  return groups;
+}
 const lastWord = j => j.contact_on > j.applied_on ? j.contact_on : j.applied_on;  // applied, followed up or heard back
 const waited = j => WAITING.includes(j.status) && lastWord(j) ? days(lastWord(j)) : 0;
 const due = j => !j.deleted && waited(j) >= FOLLOW_UP;
@@ -333,7 +354,7 @@ const FILTERS = {
   posted: ["Posted", "posted", "at any time", {1: "in the last 24 hours", 3: "in the last 3 days", 7: "in the last week", 30: "in the last month"}, true],
 };
 
-let jobs = [], view = 0, shown = [], current = null, undos = [], picked = {}, more = false, unfolded = false, last = "", kept = [picked, {}], spot = {};  // last: the own filter pressed last; kept: the filters of the lists where you look for jobs, and of your own jobs; spot: the open job of each list
+let jobs = [], view = 0, shown = [], current = null, undos = [], picked = {}, more = false, unfolded = false, spread = new Set(), last = "", kept = [picked, {}], spot = {};  // last: the own filter pressed last; kept: the filters of the lists where you look for jobs, and of your own jobs; spot: the open job of each list
 
 const TRACKED = ["status", "notes", "applied_on", "contact_on", "edits", "deleted"];
 const snap = j => Object.fromEntries(TRACKED.map(k => [k, j[k]]));
@@ -456,7 +477,9 @@ function render() {
   const inView = base();
   const finding = view <= tab("For me"), all = inView.filter(passes).sort(SORTS[sort][1]);
   const fit = finding ? all.filter(sure) : all, rest = finding ? all.filter(j => !sure(j)) : [];
-  shown = unfolded ? [...fit, ...rest] : fit;
+  const groups = new Map(view <= tab("Everything") ? [...group(fit), ...(unfolded ? group(rest) : [])] : all.map(j => [j, []]));
+  const firstOf = new Map([...groups].flatMap(([first, others]) => others.map(j => [j, first])));
+  shown = [...groups].flatMap(([first, others]) => spread.has(first.key) ? [first, ...others] : [first]);
   const total = finding ? inView.filter(sure).length : inView.length;
   const counts = VIEWS.map(([, test], i) => jobs.filter(j => test(j) && (i > tab("For me") || sure(j))).length);
   localStorage.setItem("counts", JSON.stringify(counts));
@@ -468,17 +491,22 @@ function render() {
   $("#rest").firstChild.textContent = unfolded ? `Hide the ${rest.length} to check first` : `${rest.length} more to check first`;
   $("#list [aria-selected=true]")?.setAttribute("aria-selected", "false");  // the rows are used again
   drawOwn();
-  const list = [], sizes = Object.groupBy(shown, j => j.section);
+  const list = [], sizes = Object.groupBy([...groups.keys()], j => j.section);
   let part;
   for (const j of shown) {
-    if (sort === "best" && j.section !== part) list.push(el("h2", {role: "presentation", className: j.section === NUDGE ? "act" : ""}, part = j.section, el("span", {textContent: sizes[part].length})));
-    list.push(rowFor(j));
+    const others = groups.get(j);
+    if (sort === "best" && others && j.section !== part) list.push(el("h2", {role: "presentation", className: j.section === NUDGE ? "act" : ""}, part = j.section, el("span", {textContent: sizes[part].length})));
+    const row = rowFor(j);
+    row.querySelector(".like")?.remove();
+    row.classList.toggle("other", !others);
+    if (others?.length) row.append(el("div", {className: "like", onclick: e => { e.stopPropagation(); select(j); spreadOut(); }}, spread.has(j.key) ? `hide the ${others.length} like it` : `and ${others.length} more like it`, el("kbd", {ariaHidden: "true", textContent: "X"})));
+    list.push(row);
   }
   if (!list.length) list.push(!jobs.length ? noJobs() : rest.length ? el("p", {className: "empty", textContent: "No job here is sure to fit. The ones below may, if you check them first."}) : el("p", {className: "empty"}, inView.length ? "Nothing matches your search and filters. " : empty() || "Nothing here. The next scan may find some.",
                                  inView.length ? el("button", {textContent: "Clear them", onclick: () => { for (const k in picked) delete picked[k]; $("#q").value = ""; renderFilters(); render(); toList(); }}) : null));
   const from = byMouse && places();
   $("#list").replaceChildren(...list);
-  select(shown.includes(current) ? current : shown[0] || null);
+  select(shown.includes(current) ? current : firstOf.get(current) || shown[0] || null);
   if (from) glide(from);
 }
 
@@ -893,6 +921,7 @@ function tidy(j) {
   j.doubt = mine(j) && j.eligible === "yes" && !j.many_cities && !canApply(j);  // something in the text may rule you out
   j.section = section(j);
   j.order = SECTIONS.indexOf(j.section);
+  j.words = titleWords(j.title);
   j.search = [j.title, j.page, j.company, j.location, j.place, j.region, ...j.tech, ...j.areas, ...Object.values(j.edits)].join(" ").toLowerCase();
 }
 
@@ -927,6 +956,14 @@ $("#sort").onchange = e => {
 };
 $("#toast button").onclick = takeBack;
 $("#add").onclick = openAdd;
+function spreadOut() {
+  const row = current?.row.querySelector(".like") ? current : shown.slice(0, shown.indexOf(current)).findLast(j => j.row.querySelector(".like"));
+  if (!row || row !== current && !current.row.classList.contains("other")) return;
+  spread.has(row.key) ? spread.delete(row.key) : spread.add(row.key);
+  current = row;
+  render();
+  toList();
+}
 // Open: go to the first job to check. Closed: render() goes back to a sure one.
 function toggleRest() {
   if ($("#rest").hidden) return;
@@ -985,7 +1022,7 @@ function boxKeys(box, e) {
   return true;
 }
 const KEYS = {"Up, Down": "previous and next job", "Left, Right": "previous and next list", "1 to 6": "a list of the top row", "7 to 0": "your own filters", "Enter, Esc": "read the job, back to the list",
-              O: "open the posting", S: "save", A: "applied", D: "delete", U: "take back", "C, G, R": "in Applications: followed up, ghosted, rejected", Z: "search", F: "filters", M: "in New and For me: the jobs to check first", B: "sort", ",": "settings"};
+              O: "open the posting", S: "save", A: "applied", D: "delete", U: "take back", "C, G, R": "in Applications: followed up, ghosted, rejected", Z: "search", F: "filters", M: "in New and For me: the jobs to check first", X: "the jobs like this one", B: "sort", ",": "settings"};
 $("#help dl").append(...Object.entries(KEYS).map(([k, text]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: text}))));
 const openHelp = () => $("#help").showModal();
 document.onkeydown = e => {
@@ -1000,7 +1037,7 @@ document.onkeydown = e => {
   const step = {ArrowDown: 1, j: 1, ArrowUp: -1, k: -1}[e.key];
   const marks = current?.deleted ? {c: clearTrash} : WAITING.includes(current?.status) ? {c: followUp, g: () => mark("ghosted"), r: () => mark("rejected")}
                                                   : {s: () => mark("saved"), a: () => mark("applied")};
-  const key = {...marks, d: bin, Delete: bin, u: takeBack, z: () => $("#q").focus(), "/": () => $("#q").focus(), f: openFilters, b: openSort, ",": openSetup, "?": openHelp, m: toggleRest,
+  const key = {...marks, d: bin, Delete: bin, u: takeBack, z: () => $("#q").focus(), "/": () => $("#q").focus(), f: openFilters, b: openSort, ",": openSetup, "?": openHelp, m: toggleRest, x: spreadOut,
                ArrowRight: () => go((view + 1) % VIEWS.length), ArrowLeft: () => go((view + VIEWS.length - 1) % VIEWS.length),
                o: () => $(".actions a")?.click(), Escape: () => asking ? closeAsk() : closeJob(), Enter: e.target.closest("button, a, summary") ? null : openJob}[e.key];
   if (step) { const j = shown[shown.indexOf(current) + step]; if (j) select(j); }

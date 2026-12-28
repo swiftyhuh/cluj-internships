@@ -239,6 +239,29 @@ class ForMe(Site):
         expect(rows).to_have_text(["Java Intern"])
 
 
+class Alike(Site):
+    def test_nearly_the_same_jobs_of_a_company_share_a_row(self):
+        now = datetime.now().isoformat(timespec="seconds")
+        for id, title, company in (("1", "Web Developer Intern / Trainee", "Acme"), ("2", "Full Stack Web Development Intern", "Acme"), ("3", "Web Developer Intern", "Globex"),
+                                   ("4", "Data Engineering Intern (Python)", "Acme"), ("5", "Security Intern", "Acme"), ("6", "Security Testing Intern", "Acme")):
+            db.upsert(self.con, Job("s", id, f"https://x.y/{id}", title, company, "Cluj-Napoca", posted=f"{now[:8]}01"), now)
+        self.answered()
+        page, rows = self.page, self.page.locator("#list .job b")
+        page.goto(self.url + "#2")
+        expect(page.locator("#count")).to_have_text("6 for me")
+        expect(rows).to_have_count(5)  # one word in common isn't enough: Security, Security Testing
+        like = page.locator("#list .like")
+        expect(like).to_contain_text("and 1 more like it")
+        like.click()
+        expect(rows).to_have_count(6)
+        page.keyboard.press("ArrowDown")  # on the other one, X folds them too
+        page.keyboard.press("x")
+        expect(rows).to_have_count(5)
+        page.keyboard.press("d")
+        expect(rows).to_have_count(5)  # the other one takes its place
+        expect(page.locator("#count")).to_have_text("5 for me")
+
+
 class ScanNow(Site):
     CODE = ("import sys,time\nfrom datetime import datetime\nfrom jobscraper import db\nfrom jobscraper.model import Job\n"
             "con = db.connect(sys.argv[1]); now = datetime.now().isoformat(timespec='seconds')\ntime.sleep(1)\n"
@@ -360,14 +383,14 @@ class Lists(Site):
         expect(self.page.locator("#list .empty")).to_contain_text("first visit")
 
     def test_each_list_keeps_its_place(self):
-        for n in range(4):
-            self.job(f"Java Intern {n}", f"2026-12-0{9 - n}")
+        for n, title in enumerate(("Java Intern", "Web Intern", "Data Intern", "QA Intern")):
+            self.job(title, f"2026-12-0{9 - n}")
         self.answered()
         self.page.goto(self.url)
         self.page.wait_for_selector("#list .job")
         for key in ("2", "ArrowDown", "ArrowDown", "4", "2"):
             self.page.keyboard.press(key)
-        expect(self.page.locator("#list [aria-selected=true] b")).to_have_text("Java Intern 2")
+        expect(self.page.locator("#list [aria-selected=true] b")).to_have_text("Data Intern")
 
 
 class OwnFilters(Site):

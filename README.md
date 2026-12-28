@@ -45,6 +45,8 @@ On the website's Settings tab (it opens by itself the first time):
 New and For me count only recent jobs you can clearly apply to. Company pages, jobs that don't say who can apply and old ones wait
 behind "more to check first" (key M).
 
+Nearly the same job posted several times by one company takes one row: "and 3 more like it" (key X) shows the others.
+
 "Scan now", at the bottom of the list, reads every site: about 15 minutes, and you can go on using the page.
 
 Filters are the underlined words above the list. To keep some for later, press "Save these filters": they get a name and a key (7, 8, 9, 0).
