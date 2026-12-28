@@ -1,8 +1,6 @@
 import unittest
-from unittest import mock
 
-from jobscraper import config
-from jobscraper.classify import classify, drop_reason, worth_a_look
+from jobscraper.classify import classify, drop_reason, hidden, worth_a_look
 from jobscraper.model import Job
 from jobscraper.sources.freehire import _region
 
@@ -73,8 +71,7 @@ class Classify(unittest.TestCase):
             self.assertIsNotNone(classify(job("Python Intern", "Remote", description=text, **remote)), text)
         j = job("Python Intern", company="ACME Technology Center Ltd")
         self.assertEqual(drop_reason(j), "")
-        with mock.patch.object(config, "HIDDEN_COMPANIES", ["acme"]):
-            self.assertTrue(drop_reason(j) and not worth_a_look(j))
+        self.assertEqual([hidden(j.company, [n]) for n in ("acme", "technology center", "acm")], [True, True, False])
 
     def test_unpaid_dropped(self):
         self.assertIsNone(classify(job("Unpaid Software Internship")))

@@ -28,6 +28,7 @@ def main() -> None:
     ap.add_argument("targets", nargs="*", metavar="source|web|login|links",
                     help=f"sources to scrape (default: all): {', '.join(SOURCES)}")
     ap.add_argument("--hours", type=int, metavar="N", help="only postings from the last N hours")
+    ap.add_argument("--wait", action="store_true", help="if another scan is running, start after it")
     ap.add_argument("--show", action="store_true", help="show the browser window while scraping")
     ap.add_argument("--scan", type=int, nargs="?", const=24, metavar="N",
                     help="with web: also scan for postings from the last N hours (default 24)")
@@ -52,7 +53,7 @@ def main() -> None:
 
     lock = os.open(config.ROOT, os.O_RDONLY)  # held until we exit; two scans can't share the browser profile
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX | (0 if args.wait else fcntl.LOCK_NB))
     except BlockingIOError:
         sys.exit("Another scan is running. Its jobs will show on the website; try again when it's done.")
 
@@ -90,7 +91,7 @@ def main() -> None:
                                        and r.get("left_out") in (None, web.CLOSED)])
 
     new = [r for r in web.open_rows(con) if r["first_seen"] >= run_started and "left_out" not in r and r["eligible"] != "restricted"]
-    print(f"{len(new)} new internships you could take. See them: uv run python -m jobscraper web")
+    print(f"{len(new)} new internships open to people in Romania. See them: uv run python -m jobscraper web")
     for w in warnings:
         print(f"! {w}")
 

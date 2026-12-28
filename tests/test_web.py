@@ -14,6 +14,20 @@ from jobscraper import config, db, web
 from jobscraper.model import Job
 
 
+OPEN = {"status": "", "eligible": "yes", "place": "Cluj-Napoca", "mode": "unknown", "time": "unknown", "areas": ["Backend"], "langs": [], "tech": [], "description": ""}
+ANY = {"places": ["on-site", "hybrid", "remote", "anywhere"], "areas": [], "hours": "", "unpaid": False, "skills": [], "tabs": []}
+
+
+def RULES(html, **answers):
+    """The page's rules, without the page."""
+    code = html[html.index("// The places a job counts for"):html.index("let VIEWS;")] + html[html.index("const NOT_ME ="):html.index("// Clearing the trash")]
+    return f"let settings = {json.dumps({**ANY, **answers})};" + code
+
+
+def node(code):
+    return json.loads(subprocess.run(["node", "-e", f"{code};console.log(JSON.stringify(out))"], capture_output=True, text=True, check=True).stdout)
+
+
 class Web(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -191,15 +205,15 @@ class Web(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_best_match(self):
         html = web.PAGE.read_text()
-        good = {"status": "", "eligible": "yes", "langs": [], "tech": ["React", "SQL", "Java"], "description": "Student or graduate"}
+        good = {**OPEN, "tech": ["React", "SQL", "Java"], "description": "Student or graduate"}
         jobs = [good, {**good, "tech": ["React", "Java"]}, {**good, "eligible": "unclear"}, {**good, "langs": ["German"]},
                 {**good, "status": "applied"}, {**good, "description": "Open to PhD students"}]
-        code = html[html.index("const mine ="):html.index("const VIEWS =")] + html[html.index("const NOT_ME ="):html.index("// Clearing the trash")]
-        code += 'mySkills = ["Python", "React", "SQL"];'
+        code = RULES(html)
+        code += 'settings.skills = ["Python", "React", "SQL"];'
         code += f"console.log(JSON.stringify({json.dumps(jobs)}.map(match)))"
         out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), [["React", "SQL"], [], [], [], [], []])
-        code += ";console.log(JSON.stringify([['★ Apply', ''], ['call them', ''], ['★ Apply', 'applied']].map(([notes, status]) => pick({notes, status}))))"
+        code += ";console.log(JSON.stringify([['★ Apply', ''], ['call them', ''], ['★ Apply', 'applied']].map(([notes, status]) => pick({..." + json.dumps(OPEN) + ", notes, status}))))"
         out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out.splitlines()[1]), [True, False, False])
 
@@ -218,13 +232,42 @@ class Web(unittest.TestCase):
             "You have the right to work in the UK": False,
             "Final-year students only": True,
         }
-        jobs = [{"status": "", "eligible": "yes", "langs": [], "tech": [], "description": d} for d in cases]
+        jobs = [{**OPEN, "description": d} for d in cases]
         others = [{**jobs[0], "eligible": "unclear"}, {**jobs[0], "eligible": "restricted"}, {**jobs[0], "langs": ["German"]}, {**jobs[0], "status": "applied"}]
-        code = html[html.index("const mine ="):html.index("const VIEWS =")] + html[html.index("const NOT_ME ="):html.index("// Clearing the trash")]
+        code = RULES(html)
         code += f"console.log(JSON.stringify({json.dumps(jobs + others)}.map(canApply)))"
         out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(dict(zip(cases, out)), cases)
         self.assertEqual(out[len(cases):], [False] * 4)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_rules(self):
+        html = web.PAGE.read_text()
+        cluj, remote = OPEN, {**OPEN, "place": "Anywhere", "mode": "remote"}
+        unpaid = {**OPEN, "left_out": "it's unpaid"}
+        cases = [
+                ({}, cluj, ""), ({}, remote, ""), ({}, {**cluj, "langs": ["German"]}, "language"), ({}, unpaid, "unpaid"),
+                ({"places": ["hybrid"]}, {**cluj, "mode": "on-site"}, "place"), ({"places": ["hybrid"]}, cluj, ""),  # mode not stated
+                ({"places": ["hybrid"]}, remote, "place"), ({"places": ["anywhere"]}, {**cluj, "mode": "remote"}, ""),
+                ({"places": ["anywhere"]}, cluj, "place"), ({"places": ["on-site"]}, {**remote, "place": "Craiova", "mode": "on-site", "many_cities": True}, ""),
+                ({"places": ["hybrid"]}, {**cluj, "place": "Not stated"}, ""),  # added by hand
+                ({"areas": ["Mobile"]}, cluj, "field"), ({"areas": ["Mobile", "Backend"]}, cluj, ""),
+                ({"hours": "part-time"}, cluj, ""), ({"hours": "part-time"}, {**cluj, "time": "full/part-time"}, ""), ({"hours": "part-time"}, {**cluj, "time": "full-time"}, "hours"),
+                ({"hours": "full-time"}, {**cluj, "time": "full/part-time"}, ""), ({"hours": "full-time"}, {**cluj, "time": "part-time"}, "hours"),
+                ({"unpaid": True}, unpaid, ""), ({"unpaid": True}, {**unpaid, "areas": []}, "CS"), ({"unpaid": True}, {**unpaid, "place": "Bucharest", "mode": "on-site"}, "not in Cluj"),
+                ({"unpaid": True}, {**cluj, "left_out": "it asks you to pay a fee"}, "fee")]
+        out = node(RULES(html) + f"const out = {json.dumps([c[:2] for c in cases])}.map(([a, j]) => {{ settings = {{...{json.dumps(ANY)}, ...a}}; return [why(j), mine(j)]; }})")
+        for (answers, job, reason), (why, mine) in zip(cases, out, strict=True):
+            self.assertIn(reason, why, (answers, job))
+            self.assertEqual((why == "", mine), (reason == "", reason == ""), (answers, job))
+
+    def test_hidden_companies_and_fees_stay_away(self):
+        self.job("1", company="ACME Center Ltd")
+        self.job("2", company="Acmeology")
+        self.job("3", company="Other", description="Unpaid. A training fee of 100 is payable by candidates.")
+        db.record_link(self.con, "s:2", True, self.now)
+        web.change_settings(self.con, {"hidden": ["acme"], "unpaid": True})
+        self.assertEqual({r["key"]: r["left_out"] for r in web.all_rows(self.con)}, {"s:2": web.CLOSED, "s:3": "it asks you to pay a fee"})
 
 
 if __name__ == "__main__":

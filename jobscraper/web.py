@@ -10,8 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 
-from . import config, db
-from .classify import ELSEWHERE, describe, drop_reason, norm, worth_a_look
+from . import config, db, schedule, settings
+from .classify import ELSEWHERE, HIDDEN, UNPAID, describe, drop_reason, hidden, norm, worth_a_look
 from .model import Job
 
 PAGE = Path(__file__).with_name("web.html")
@@ -36,7 +36,9 @@ def open_rows(con: sqlite3.Connection) -> list[dict]:
             oldest = (datetime.now() - timedelta(days=config.REPORT_DAYS)).isoformat(timespec="seconds")
             closed, rows = db.closed_links(con), []
             for job, seen in db.open_jobs(con, oldest):
-                why = drop_reason(job) or (CLOSED if job.key in closed else "")
+                why = drop_reason(job)
+                if job.key in closed and why in ("", UNPAID):  # the user may allow unpaid ones
+                    why = CLOSED
                 if not why or worth_a_look(job):
                     rows.append({**describe(job), "key": job.key, "first_seen": seen, "description": job.description,
                                  **({"left_out": why} if why else {})})
@@ -70,7 +72,8 @@ def build_rows(rows: list[dict], tracked: list[dict]) -> list[dict]:
 
 
 def all_rows(con: sqlite3.Connection) -> list[dict]:
-    rows = open_rows(con)
+    names = settings.load(con)["hidden"]
+    rows = [r for r in open_rows(con) if not hidden(r["company"], names)]
     still_open = {r["key"] for r in rows if r.get("left_out") != CLOSED}
     tracked = [{**describe(job), "key": job.key, "first_seen": seen, "description": job.description, **t, "tracked": True,
                 "closed": job.source != "manual" and job.key not in still_open} for job, seen, t in db.tracked_jobs(con)]
@@ -114,7 +117,8 @@ def scan_note(con: sqlite3.Connection, job: Job) -> str:
         return norm(j.company).partition(" ")[0]
     known = [j for j in db.scanned_jobs(con) if j.key == job.key or brand(j) == brand(job)]
     same = [j for j in known if j.key == job.key or j.url == job.url != "" or norm(j.title) == norm(job.title)]
-    reasons = [drop_reason(j) for j in same]
+    names = settings.load(con)["hidden"]
+    reasons = [HIDDEN if hidden(j.company, names) else drop_reason(j) for j in same]
     if "" in reasons:
         return HAD
     if reasons:
@@ -142,6 +146,15 @@ def add(con: sqlite3.Connection, d: dict) -> None:
     con.commit()
 
 
+def change_settings(con: sqlite3.Connection, d: dict) -> None:
+    d = settings.check(d)
+    now = settings.load(con)
+    timers = [{**now, **d}[k] for k in ("scan_at", "quick")]
+    if timers != [now["scan_at"], now["quick"]]:
+        schedule.apply(*timers)  # first: if systemd can't, nothing is saved
+    settings.store(con, d)
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code: int, body: bytes, kind: str = "application/json") -> None:
         self.send_response(code)
@@ -164,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, b"{}")
         con = db.connect(str(config.DB_PATH))
         try:
-            data = {"jobs": all_rows(con), **db.scan_info(con), "had": HAD, "skills": config.SKILLS}
+            data = {"jobs": all_rows(con), **db.scan_info(con), "had": HAD, "settings": settings.load(con), "choices": settings.CHOICES}
         finally:
             con.close()
         self.reply(200, json.dumps(data, ensure_ascii=False).encode())
@@ -173,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
         # Another website open in the browser can't send JSON here without asking first, and we never say yes.
         if self.headers.get("Host") not in HOSTS or self.headers.get("Content-Type") != "application/json":
             return self.reply(403, b"{}")
-        action = {"/api/save": save, "/api/add": add}.get(self.path)
+        action = {"/api/save": save, "/api/add": add, "/api/settings": change_settings}.get(self.path)
         size = int(self.headers.get("Content-Length") or 0)
         if not action or size > 100_000:
             return self.reply(404, b"{}")

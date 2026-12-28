@@ -1,10 +1,7 @@
 from pathlib import Path
 
 # ---------- Your settings ----------
-# Jobs that ask for at least two of these get a green bookmark. Names as in TECH in classify.py, e.g. ["Python", "React", "SQL"].
-SKILLS = []
-# Companies you never want to see: words in their name, in lower case.
-HIDDEN_COMPANIES = []
+# What to show, which companies to hide and when to scan are on the website's Settings tab.
 # LinkedIn forbids automated browsing and can restrict or close your account for it, even at this slow pace.
 # At your own risk: set it to True, then sign in once with `python -m jobscraper login`.
 LINKEDIN = False

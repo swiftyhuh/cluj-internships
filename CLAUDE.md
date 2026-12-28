@@ -5,7 +5,9 @@ Finds computer science internships in Cluj-Napoca and remote, and tracks applica
 If `work/` exists, it holds the plans. Work on one session at a time, from its `BRIEF.md`, and read the `RESULT.md` of the sessions before it.
 
 ## Where things are
-- `jobscraper/config.py`: settings. The ones meant for users are at the top.
+- `jobscraper/settings.py`: the user's settings, kept in `jobs.db`. The rules built from them are in `web.html` (`RULES`).
+- `jobscraper/schedule.py`: automatic scans, as systemd user timers. Tests must never reach the real systemd.
+- `jobscraper/config.py`: the rest of the settings.
 - `jobscraper/sources/`: one reader per site, listed in `sources/__init__.py`. Each returns `Job` objects (`model.py`).
 - `jobscraper/classify.py`: is it an internship, is it CS, who can apply, why it was left out. Pure functions, no network.
 - `jobscraper/db.py`: SQLite. `jobscraper/links.py`: is a job's page still open.

@@ -2,7 +2,6 @@
 import re
 import unicodedata
 
-from . import config
 from .model import Job
 
 
@@ -270,22 +269,21 @@ def asks_fee(job: Job) -> bool:
     return any(not NO_FEE.search(text[max(0, m.start() - 50):m.end() + 40]) for m in ASKS_FEE.finditer(text))
 
 
-def hidden(job: Job) -> bool:
-    return bool(set(re.findall(r"\w+", norm(job.company))) & set(config.HIDDEN_COMPANIES))
+def hidden(company: str, names: list[str]) -> bool:
+    words = " ".join(re.findall(r"\w+", norm(company)))
+    return any(f" {' '.join(re.findall(r'\w+', n))} " in f" {words} " for n in names)
 
 
 def drop_reason(job: Job) -> str:
     """Why we don't want this job, '' if we do. Rule: Cluj = any work mode, everywhere else = remote only."""
-    if hidden(job):
-        return HIDDEN
     if job.company == UBB_NOTICE:
         return ""
     if not is_internship(job):
         return "the title doesn't say internship"
+    if asks_fee(job):  # before unpaid, which the user can allow
+        return FEE
     if UNPAID_TITLE.search(norm(job.title)) or UNPAID_DESC.search(norm(job.description)):
         return UNPAID
-    if asks_fee(job):
-        return FEE
     if not areas(job):
         return "it doesn't look like CS"
     if place(job) != "Cluj-Napoca" and work_mode(job) != "remote" and not no_city(job) and not many_cities(job):
@@ -297,8 +295,6 @@ def worth_a_look(job: Job) -> bool:
     """A job we left out that the user should be able to check: any internship in Cluj or maybe in Cluj, and CS ones that are
     unpaid or ask for a fee but open to the user, on-site elsewhere in Romania, or on-site in the EU (freehire.py only asks for well-known companies)."""
     title = norm(job.title)
-    if hidden(job):
-        return False
     if INTERN.search(title) and (CLUJ.search(norm(job.location)) or no_city(job)):
         return True
     if not is_internship(job) or not areas(job):

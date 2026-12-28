@@ -30,10 +30,19 @@ that it is skipped.
 
 ## Settings
 
-At the top of `jobscraper/config.py`:
+On the website's Settings tab (it opens by itself the first time):
 
-- `SKILLS`: jobs that ask for at least two of them get a green bookmark.
-- `HIDDEN_COMPANIES`: companies you never want to see.
+- Where, which fields, which languages, which hours, paid or not. What doesn't fit moves to "Left out", with the reason.
+- Your skills: jobs that ask for at least two of them get a green bookmark.
+- Companies you never want to see.
+- Automatic scans: when the main one starts, and how many times a day to look for new jobs on freehire. They need systemd,
+  and also run while the website is closed. Log: `journalctl --user -u internships-scan -u internships-quick`.
+  Turn them off there before you delete this folder.
+
+Your own tabs: turn on some filters, then "Save as tab".
+
+In `jobscraper/config.py`:
+
 - `LINKEDIN`: off. LinkedIn forbids automated browsing and can restrict or close your account, so turning it on is at your own risk.
 
 ## Your data

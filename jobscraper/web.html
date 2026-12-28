@@ -122,6 +122,13 @@
   dialog input { color:var(--ink); font-size:15px; }
   .keys { display:flex; gap:10px; margin-top:8px; }
 
+  #tabkeys { display:flex; flex-wrap:wrap; gap:4px 16px; margin-bottom:8px; } #tabkeys button { padding:4px 0; color:var(--accent); font-size:14px; }
+  #tabkeys:empty { display:none; }
+  #setup { grid-column:1 / -1; overflow:auto; background:var(--panel); border-radius:18px; padding:30px 44px 50px; }
+  #setup[hidden], body.setup :is(#left, #panel) { display:none; }
+  #setup form { display:grid; gap:22px; max-width:820px; } #setup h1, #setup p { margin:0; }
+  fieldset { border:0; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:9px 20px; align-items:center; } legend { padding:0 0 7px; font-weight:600; } legend span { font-weight:400; }
+
   /* These come and go now and then, so they may move. Lists, tabs and keys are used all day: those stay instant. */
   #toast, #ask, dialog { transition:opacity .3s var(--ease-out), translate .3s var(--ease-out), scale .3s var(--ease-out), display .3s allow-discrete, overlay .3s allow-discrete; }
   #toast[hidden], #ask[hidden] { opacity:0; translate:0 28px; }
@@ -148,18 +155,25 @@
 <p id="trouble" class="alert"></p>
 <section id="left" aria-label="Internships">
   <label id="sort">Sort by<kbd>B</kbd> <select></select></label>
-  <details><summary>Filters<kbd>F</kbd> <span id="fcount"></span></summary><div id="filters"></div></details>
+  <details><summary>Filters<kbd>F</kbd> <span id="fcount"></span></summary><div id="filters"></div><div id="tabkeys"></div></details>
   <div id="list" role="listbox" tabindex="0" aria-label="Internships"><p class="empty">Loading your internships</p></div>
   <footer class="soft"></footer>
 </section>
 <section id="panel"><main></main></section>
+<section id="setup" aria-label="Settings" hidden></section>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <filter id="blur0" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="0"/></filter>
   <filter id="blur1" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="0"/></filter>
 </svg>
 <div id="ask" role="group" aria-labelledby="askq" hidden><p id="askq"></p><div class="keys"></div></div>
 <div id="toast" role="status" hidden><span></span><button>Undo<kbd>U</kbd></button></div>
-<dialog aria-labelledby="addh"><form>
+<dialog id="naming" aria-labelledby="nameh"><form>
+  <strong id="nameh"></strong>
+  <label>Name <input name="name" required maxlength="24"></label>
+  <p class="alert" role="alert" hidden></p>
+  <div class="keys"><button>Save</button><button type="button" value="cancel">Cancel</button></div>
+</form></dialog>
+<dialog id="adding" aria-labelledby="addh"><form>
   <strong id="addh">Add an application</strong>
   <label>Company <input name="company" required></label>
   <label>Title <input name="title" required></label>
@@ -198,41 +212,62 @@ function newVisit() {
   return gone;
 }
 
-const mine = j => !j.status && !j.left_out && j.eligible !== "restricted";
-const VIEWS = [
-  ["New", j => mine(j) && j.first_seen > visit.since],
-  ["For me", mine],
-  ["Cluj", j => mine(j) && j.place === "Cluj-Napoca"],
-  ["Remote", j => mine(j) && j.mode === "remote"],
-  ["Part-time", j => mine(j) && j.time.includes("part")],
-  ["Everything", j => !j.status && !j.left_out],
-  ["Saved", j => j.status === "saved"],
-  ["Applications", j => ACTIVE.includes(j.status)],
-  ["Left out", j => !j.status && j.left_out],
-].map(([name, test]) => [name, j => !j.deleted && test(j)]);
+let settings = JSON.parse(localStorage.getItem("settings")) || {tabs: []}, choices = {};  // of last time, until load() brings them
+// The places a job counts for. Not saying on-site, hybrid or remote never removes it.
+const spots = j => [...(j.place === "Cluj-Napoca" || j.no_city || j.many_cities || j.place === "Not stated" && j.mode === "unknown" ? j.mode === "unknown" ? ["on-site", "hybrid", "remote"] : [j.mode] : []),
+                    ...(j.mode === "remote" ? ["anywhere"] : [])];
+// Your answers on the Settings tab: a job must pass all of them to be "For me". What a job doesn't state never removes it.
+const UNPAID = "it's unpaid", RULES = [
+  [j => settings.unpaid || j.left_out !== UNPAID, UNPAID],
+  [j => spots(j).some(p => settings.places.includes(p)), "it's not in a place you picked"],
+  [j => !settings.areas.length || !j.areas.length || j.areas.some(a => settings.areas.includes(a)), "it's not in a field you picked"],
+  [j => !j.langs.length, "it asks for a language you don't speak"],
+  [j => !settings.hours || j.time === "unknown" || j.time.includes(settings.hours.slice(0, 4)), "it doesn't have the hours you picked"],
+];
+// Why nobody here would want it, whatever the answers. The scan checks for pay before the field and the place.
+const never = j => j.left_out !== UNPAID ? j.left_out || "" : !j.areas.length ? "it doesn't look like CS" : !spots(j).length ? "it's not in Cluj or remote" : "";
+const why = j => never(j) || RULES.find(([ok]) => !ok(j))?.[1] || "";
+const mine = j => !j.status && j.eligible !== "restricted" && !why(j);
+const values = (j, k) => k === "time" && j.time === "full/part-time" ? ["part-time", "full-time"] : [].concat(j[k]);
+const fits = (j, filters) => Object.entries(filters).every(([k, v]) => k === "posted" ? j.posted && days(j.posted) <= +v : values(j, k).includes(v));
+let VIEWS;  // name, test, and for your own tabs the saved filters
+function buildViews() {
+  VIEWS = [
+    ["New", j => mine(j) && j.first_seen > visit.since],
+    ["For me", mine],
+    ...settings.tabs.map(t => [t.name, j => mine(j) && fits(j, t.filters), t.filters]),
+    ["Everything", j => !j.status && !never(j)],
+    ["Saved", j => j.status === "saved"],
+    ["Applications", j => ACTIVE.includes(j.status)],
+    ["Left out", j => !j.status && (never(j) || j.eligible !== "restricted" && why(j))],
+  ].map(([name, test, filters]) => [name, j => !j.deleted && test(j), filters]);
+  VIEWS.push(["Deleted", j => j.deleted > cleared]);
+}
+const tab = name => VIEWS.findIndex(v => v[0] === name);
 const NOT_ME = /\bph\.?d\b|sweat equity/i;
 // You must study, live or be allowed to work in another country. Not when the same sentence also names Romania or Europe.
 const ABROAD = new RegExp(String.raw`\b(?:enrolled|studying|must (?:be )?(?:reside|live|based|located)|residing|residen(?:cy|ts?)|right to work|work permit|authori[sz]ed to work)\b`
   + String.raw`(?:(?!romania|europe|\beu\b|anywhere)[^.;•\n]){0,80}?\b(?:(?:in|at|of) (?:the |an? )?(?:u\.s\.|usa|united states|uk|united kingdom|netherlands|canada|india|germany|france|spain|italy|poland|portugal|ukraine|switzerland|austria|ireland`
   + String.raw`|american|british|canadian|indian|german|french|spanish|italian|polish|portuguese|ukrainian|swiss|austrian|irish|dutch)|(?:in|of) the us)\b(?![^.;•\n]{0,80}(?:romania|europe|\beu\b|anywhere))`, "i");
 // You can apply: in Cluj, or remote and open to Romania, and nothing in the text rules you out.
-const canApply = j => mine(j) && j.eligible === "yes" && !j.langs.length && !j.many_cities && !NOT_ME.test(j.description) && !ABROAD.test(j.description);
-// Best match: you can apply, and it asks for at least two of your skills (SKILLS in config.py).
-let mySkills = [];
+const canApply = j => mine(j) && j.eligible === "yes" && !j.many_cities && !NOT_ME.test(j.description) && !ABROAD.test(j.description);
+// Best match: you can apply, and it asks for at least two of your skills (Settings).
 const pick = j => mine(j) && j.notes.startsWith("★");  // researched and worth applying: the note says why
 function match(j) {
-  const skills = mySkills.filter(s => j.tech.includes(s));
+  const skills = settings.skills.filter(s => j.tech.includes(s));
   return canApply(j) && skills.length > 1 ? skills : [];
 }
 // Clearing the trash only hides what was in it: a job we forgot would come back with the next scan.
 let cleared = localStorage.getItem("cleared") || "";
-const TRASH = VIEWS.push(["Deleted", j => j.deleted > cleared]) - 1;
+buildViews();
 // Section titles in the order they are shown. Part-time first: it has to fit next to university.
 const PART = "Part-time", NO_HOURS = "Hours not stated", FULL = "Full-time", LANGUAGE = "Needs another language", NO_COUNTRY = "Country not stated, check first", MANY = "In several cities, check for Cluj",
       OLD = "Posted over a month ago", ELSEWHERE = "Only for people in other countries", NUDGE = "Time to follow up", SILENT = `No answer in ${GHOSTED} days, probably ghosted`, DELETED = "Latest deleted";
 // Headings of the "Left out" tab, by why a job is there.
-const LEFT = {"it's not in Cluj or remote": "On-site in another city or country", "it's unpaid": "Unpaid", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
-const SECTIONS = [...Object.values(LEFT), LEFT_OTHER, PART, NO_HOURS, FULL, LANGUAGE, NO_COUNTRY, MANY, OLD, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
+const LEFT = {"it's not in Cluj or remote": "On-site in another city or country", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
+// and by the answer of yours that removed it
+const RULED = Object.fromEntries(RULES.map(([, text], i) => [text, ["Unpaid", "Not in a place you picked", "Not in a field you picked", LANGUAGE, "Not the hours you picked"][i]]));
+const SECTIONS = [PART, NO_HOURS, FULL, NO_COUNTRY, MANY, OLD, ...Object.values(RULED), ...Object.values(LEFT), LEFT_OTHER, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
 const lastWord = j => j.contact_on > j.applied_on ? j.contact_on : j.applied_on;  // applied, followed up or heard back
 const waited = j => WAITING.includes(j.status) && lastWord(j) ? days(lastWord(j)) : 0;
 const due = j => !j.deleted && waited(j) >= FOLLOW_UP;
@@ -240,10 +275,11 @@ function section(j) {
   if (j.deleted) return DELETED;
   if (due(j)) return waited(j) >= GHOSTED ? SILENT : NUDGE;
   if (ACTIVE.includes(j.status)) return STATUS[j.status];
-  if (j.left_out && !j.status) return LEFT[j.left_out] || LEFT_OTHER;
+  if (never(j) && !j.status) return LEFT[never(j)] || LEFT_OTHER;
   if (j.eligible === "restricted") return ELSEWHERE;
-  if (!j.status && j.posted && days(j.posted) > 30) return OLD;
+  if (!j.status && why(j)) return RULED[why(j)];
   if (j.langs.length) return LANGUAGE;
+  if (!j.status && j.posted && days(j.posted) > 30) return OLD;
   if (j.eligible === "unclear") return NO_COUNTRY;
   if (j.many_cities) return MANY;
   return j.time.includes("part") ? PART : j.time === "full-time" ? FULL : NO_HOURS;
@@ -262,7 +298,7 @@ const FILTERS = {
   posted:["Posted", {1:"Last 24 hours", 3:"Last 3 days", 7:"Last week", 30:"Last month"}],
 };
 
-let jobs = [], view = 0, shown = [], current = null, undo = null, picked = {};
+let jobs = [], view = 0, shown = [], current = null, undo = null, picked = {}, shared = picked;
 
 const TRACKED = ["status", "notes", "applied_on", "contact_on", "edits", "deleted"];
 const snap = j => Object.fromEntries(TRACKED.map(k => [k, j[k]]));
@@ -326,11 +362,8 @@ const upper = s => s.replace(/^./, c => c.toUpperCase());
 const where = j => upper([j.place !== "Not stated" && j.place, j.mode !== "unknown" && !(j.mode === "remote" && j.place === "Anywhere") && j.mode].filter(Boolean).join(", "));
 
 function passes(j) {
-  for (const [k, v] of Object.entries(picked)) {
-    if (k === "posted" ? !j.posted || days(j.posted) > +v : ![].concat(j[k]).includes(v)) return false;
-  }
   const words = $("#q").value.toLowerCase().split(/\s+/);
-  return words.every(w => j.search.includes(w));
+  return fits(j, picked) && words.every(w => j.search.includes(w));
 }
 
 // Also called before the jobs are here, with the counts of last time, so the page doesn't jump when they arrive.
@@ -341,20 +374,30 @@ function drawTabs(counts) {
     if (name === "Applications" && jobs.some(due)) { b.append(el("i")); b.title += `, ${jobs.filter(due).length} need action`; }
     return b;
   });
-  $("#finds").replaceChildren(...tabs.slice(0, 6));
-  const trash = tabs[TRASH];
+  const own = tab("Saved"), trash = tabs.pop();
+  $("#finds").replaceChildren(...tabs.slice(0, own));
   trash.firstChild.replaceWith(el("template", {innerHTML: TRASH_ICON}).content);
   trash.ariaLabel = trash.title = "Deleted jobs, latest first";
-  $("#mine").replaceChildren(...tabs.slice(6, TRASH), el("button", {onclick: openAdd}, "Add"), trash);
+  $("#mine").replaceChildren(...tabs.slice(own), el("button", {onclick: openAdd}, "Add"), trash, el("button", {id: "gear", title: "Key ,", onclick: openSetup}, "Settings"));
 }
 
+// Your own tab shows its saved filters in the boxes, so it starts from all of "For me".
+const base = () => jobs.filter(VIEWS[view][2] ? VIEWS[tab("For me")][1] : VIEWS[view][1]);
+function empty() {
+  if (![0, tab("For me")].includes(view) && !VIEWS[view][2]) return EMPTY[VIEWS[view][0]];
+  const open = jobs.filter(j => !j.status && !j.deleted && !never(j) && j.eligible !== "restricted");
+  if (view === 0 && open.some(mine)) return EMPTY.New;
+  const [n, text] = RULES.map(([ok, text]) => [open.filter(j => !ok(j)).length, text]).sort((a, b) => b[0] - a[0])[0];
+  if (n) return `Nothing here now. Of your answers in Settings, this one removes the most jobs (${n}): ${text}.`;
+}
 function render() {
-  const inView = jobs.filter(VIEWS[view][1]);
+  const inView = base();
   shown = inView.filter(passes).sort(SORTS[sort][1]);
   const counts = VIEWS.map(([, test]) => jobs.filter(test).length);
   localStorage.setItem("counts", JSON.stringify(counts));
   drawTabs(counts);
 
+  drawTabKeys();
   const list = [];
   let last;
   for (const j of shown) {
@@ -366,7 +409,7 @@ function render() {
       el("div", {}, el("span", {}, field("span", j, "company"), texts(j, "where") ? "\u2003" : null, texts(j, "where") ? field("span", j, "where") : null), el("span", {textContent: age((sort === "found" ? j.first_seen : sort === "posted" ? j.posted : when(j)).slice(0, 10))})));
     list.push(j.row);
   }
-  if (!list.length) list.push(el("p", {className: "empty", textContent: inView.length ? "Nothing matches your search or filters." : EMPTY[view] || "Nothing here. The next scan may find some."}));
+  if (!list.length) list.push(el("p", {className: "empty", textContent: inView.length ? "Nothing matches your search or filters." : empty() || "Nothing here. The next scan may find some."}));
   const from = byMouse && places();
   $("#list").replaceChildren(...list);
   $("#fcount").textContent = Object.keys(picked).length ? `(${Object.keys(picked).length} on)` : "";
@@ -433,13 +476,14 @@ function glide(from) {
     row.animate([{transform: `translateY(${was - now}px)`}, {transform: "none"}], {duration: 300, easing: "cubic-bezier(.23, 1, .32, 1)"});
   }
 }
-const EMPTY = {0: "Nothing new since your last visit.", 6: "Press S on an internship to save it here.", 7: "Press A on an internship once you've applied.", 8: "Nothing was left out.", [TRASH]: "Jobs you delete end up here."};
+const EMPTY = {New: "Nothing new since your last visit.", Saved: "Press S on an internship to save it here.", Applications: "Press A on an internship once you've applied.", "Left out": "Nothing was left out.", Deleted: "Jobs you delete end up here."};
 
 function renderFilters() {
-  const inView = jobs.filter(VIEWS[view][1]);
+  const inView = base();
   $("#filters").replaceChildren(...Object.entries(FILTERS).map(([k, [label, fixed]]) => {
     const n = {};
-    if (!fixed) for (const j of inView) for (const v of [].concat(j[k])) n[v] = (n[v] || 0) + 1;
+    if (!fixed) for (const j of inView) for (const v of values(j, k)) n[v] = (n[v] || 0) + 1;
+    if (VIEWS[view][2] && picked[k]) n[picked[k]] ??= 0;  // a saved filter stays, even when no job has it today
     const options = fixed ? Object.entries(fixed) : Object.entries(n).sort((a, b) => b[1] - a[1]).map(([v, c]) => [v, `${v} (${c})`]);
     if (picked[k] && !options.some(o => o[0] === picked[k])) delete picked[k];
     const s = el("select", {ariaLabel: label, className: picked[k] ? "on" : ""}, new Option(label, ""), ...options.map(([v, t]) => new Option(t, v, false, v === picked[k])));
@@ -451,6 +495,87 @@ function renderFilters() {
 // Many sites fill in a date a year away when there is no real deadline: only a near one means something.
 const soon = d => d && new Date(d + "T00:00") - today < 60 * DAY;
 const deadline = d => new Date(d + "T00:00").toLocaleDateString("en-GB", {day: "numeric", month: "long"}) + (new Date(d + "T00:00") < today ? ", already passed" : "");
+
+// Your own tabs: made from the filters that are on.
+function drawTabKeys() {
+  const own = VIEWS[view][2], on = Object.keys(picked).length;
+  const changed = own && !(on === Object.keys(own).length && Object.entries(picked).every(([k, v]) => own[k] === v));
+  const others = change => settings.tabs.flatMap(t => t.name === VIEWS[view][0] ? change(t) : [t]);
+  $("#tabkeys").replaceChildren(...[
+    changed && el("button", {onclick: () => saveTabs(others(t => [{...t, filters: picked}]), VIEWS[view][0], "Tab changed")}, "Save to this tab"),
+    (own ? changed : on) && el("button", {onclick: () => nameTab("Save these filters as a tab", "", name => [...settings.tabs, {name, filters: picked}])}, own ? "Save as a new tab" : "Save as tab"),
+    own && el("button", {onclick: () => nameTab("Rename this tab", VIEWS[view][0], name => others(t => [{...t, name}]))}, "Rename tab"),
+    own && el("button", {onclick: () => saveTabs(others(() => []), "For me", `Tab deleted: ${VIEWS[view][0]}`)}, "Delete tab")].filter(Boolean));
+}
+async function saveTabs(tabs, show, text) {
+  const before = settings.tabs;
+  try { await post("/api/settings", {tabs}); }
+  catch (e) { if (!text) throw e; return toast(`Not saved: ${e.message}`); }
+  settings.tabs = tabs;
+  localStorage.setItem("settings", JSON.stringify(settings));
+  picked = VIEWS[view][2] ? shared : {};  // the filters now belong to the tab, not to the fixed ones
+  buildViews();
+  view = tab("For me");
+  go(tab(show), true);
+  if (text) { undo = {tabs: before}; toast(text, true); }
+}
+function nameTab(title, name, tabs) {
+  const box = $("#naming"), form = box.querySelector("form"), problem = box.querySelector("[role=alert]");
+  $("#nameh").textContent = title;
+  form.name.value = name;
+  problem.hidden = true;
+  form.querySelector("[value=cancel]").onclick = () => box.close();
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const name = form.elements.name.value.trim();
+    try { await saveTabs(tabs(name), name); box.close(); }
+    catch (err) { problem.textContent = "Not saved: " + err.message; problem.hidden = false; }
+  };
+  box.showModal();
+}
+
+// The Settings tab. Its looks are for later: plain boxes for now.
+const PLACES = {"on-site": "Cluj, on-site", hybrid: "Cluj, hybrid", remote: "Cluj, remote", anywhere: "Remote, from anywhere open to people in Romania"};
+const HOURS_ASKED = {"": "Part-time and full-time", "part-time": "Part-time only", "full-time": "Full-time only"};
+const TIMES = {1: "once, with the main scan", 2: "2 times", 4: "4 times", 8: "8 times"};
+function closeSetup() { $("#setup").hidden = true; document.body.classList.remove("setup"); $("#gear")?.removeAttribute("aria-current"); }
+function openSetup() {
+  closeAsk();
+  const boxes = (name, legend, hint, all = choices[name], label = v => v) => el("fieldset", {}, el("legend", {}, legend, el("span", {className: "soft", textContent: hint})),
+    ...all.map(v => el("label", {}, el("input", {type: "checkbox", name, value: v, checked: settings[name].includes(v)}), " " + label(v))));
+  const pick = (name, texts) => el("select", {name}, ...choices[name].map(v => new Option(texts[v], v, false, v === settings[name])));
+  const auto = el("input", {type: "checkbox", checked: !!settings.scan_at});
+  const at = el("input", {type: "time", name: "scan_at", value: settings.scan_at || "13:00", required: true}), quick = pick("quick", TIMES);
+  (auto.onchange = () => at.disabled = quick.disabled = !auto.checked)();
+  const problem = el("p", {className: "alert", role: "alert", hidden: true});
+  const form = el("form", {},
+    el("h1", {}, "Settings"), el("p", {className: "soft", textContent: settings.asked ? "What the lists show, and when to scan." : "What are you looking for? You can change this at any time. Whatever your answers remove stays in the Left out tab, with the reason."}),
+    boxes("places", "Where", "", undefined, v => PLACES[v]),
+    boxes("areas", "Fields", "  none ticked = all"),
+    boxes("langs", "Languages you speak", "  besides English and Romanian"),
+    el("fieldset", {}, el("legend", {}, "Hours and pay"), pick("hours", HOURS_ASKED), el("label", {}, el("input", {type: "checkbox", name: "unpaid", checked: settings.unpaid}), " Show unpaid internships too")),
+    boxes("skills", "Your skills", "  a job that asks for two of them gets a green bookmark"),
+    el("fieldset", {}, el("legend", {}, "Companies to hide", el("span", {className: "soft", textContent: "  with commas between them"})), el("input", {name: "hidden", value: settings.hidden.join(", "), size: 50, ariaLabel: "Companies to hide"})),
+    el("fieldset", {}, el("legend", {}, "Automatic scans", el("span", {className: "soft", textContent: "  also when this page is closed; a time missed while the computer was off is made up for later"})),
+      el("label", {}, auto, " Scan every day"), el("label", {}, "Main scan at ", at), el("label", {}, "Read freehire ", quick, " a day")),
+    problem, el("div", {className: "keys"}, el("button", {}, "Save"), el("button", {type: "button", onclick: () => go(view, true)}, "Cancel")));
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const data = new FormData(form);
+    const now = {...Object.fromEntries(["places", "areas", "langs", "skills"].map(k => [k, data.getAll(k)])), hours: data.get("hours"), unpaid: data.has("unpaid"),
+                 hidden: data.get("hidden").split(","), scan_at: auto.checked ? at.value : "", quick: +quick.value};
+    try { await post("/api/settings", now); await load(); }
+    catch (err) { problem.textContent = "Not saved: " + err.message; problem.hidden = false; return; }
+    go(tab("For me"), true);
+    toast("Settings saved");
+  };
+  $("#setup").replaceChildren(form);
+  $("#setup").hidden = false;
+  document.body.classList.add("setup");
+  document.querySelectorAll("nav [aria-current]").forEach(b => b.removeAttribute("aria-current"));
+  $("#gear").setAttribute("aria-current", "page");
+  form.querySelector("input").focus();
+}
 
 function select(j, open) {
   if (j !== asking) closeAsk();
@@ -477,7 +602,7 @@ function select(j, open) {
                     ...Object.entries(STATUS).map(([v, t]) => new Option(t, v, false, v === j.status)));
   const applied = el("input", {type: "date", value: j.applied_on, onchange: () => store(j, {applied_on: applied.value})});
   const notes = el("textarea", {rows: 1, value: j.notes, onchange: () => store(j, {notes: notes.value})});
-  const alerts = [j.scan_note, j.left_out && `Not in your lists because ${j.left_out}. Save it if that's wrong.`,
+  const alerts = [j.scan_note, !j.status && j.eligible !== "restricted" && why(j) && `Not in your lists because ${why(j)}. Save it if that's wrong.`,
                   j.no_city && "Somewhere in Romania: the city isn't stated.", j.many_cities && "Posted in several cities, but only one is shown here. Check if Cluj is another.", j.closed && "No longer listed on the site where it was found.", j.langs.length && `Asks for ${j.langs.join(" and ")}.`,
                   j.eligible === "restricted" && `Only for people in ${j.region || j.place}.`, !j.tracked && j.eligible === "unclear" && (j.place === "Not stated" ? "Doesn't say which countries can apply." : `Labelled ${j.region || j.place}, but the text says anyone can apply. Check first.`)];
   const ago = d => days(d) === 0 ? "today" : days(d) === 1 ? "yesterday" : days(d) + " days ago";
@@ -561,7 +686,7 @@ function mark(status, exact) {
 }
 const bin = () => current && apply({deleted: current.deleted ? "" : stamp()}, current.deleted ? "Restored" : "Deleted");
 function clearTrash() {
-  const n = jobs.filter(VIEWS[TRASH][1]).length;
+  const n = jobs.filter(VIEWS[tab("Deleted")][1]).length;
   undo = {cleared};
   localStorage.setItem("cleared", cleared = stamp());
   render();
@@ -584,6 +709,7 @@ const key_ = (text, key, onclick) => el("button", {onclick}, text, el("kbd", {te
 function closeAsk() { asking = null; $("#ask").hidden = true; }
 async function comeBack() {
   if (document.hidden) return Date.now() - visit.last < 4 * HOUR && localStorage.setItem("visit", JSON.stringify(visit));
+  if (!$("#setup").hidden) return;  // don't lose half-filled settings
   if (!opened && newVisit()) { await load(); return go(start()); }  // the tab was left open: fetch what's new
   if (!opened || Date.now() - opened.at < 3000) return;
   const {j} = opened;
@@ -601,7 +727,8 @@ document.addEventListener("visibilitychange", comeBack);
 addEventListener("focus", comeBack);
 function takeBack() {
   if (!undo) return;
-  const {j, before} = undo;
+  const {j, before, tabs} = undo;
+  if (tabs) { undo = null; saveTabs(tabs, "For me", "Taken back"); return; }
   if (j) {
     store(j, before);
     current = j;
@@ -612,6 +739,9 @@ function takeBack() {
 }
 function go(i, atOnce) {
   const side = Math.sign(i - view);
+  closeSetup();
+  if (!VIEWS[view][2]) shared = picked;  // the fixed tabs share one set of filters, your own have theirs
+  picked = VIEWS[i][2] ? {...VIEWS[i][2]} : shared;
   view = i;
   current = null;
   location.hash = i + 1;
@@ -628,12 +758,12 @@ function tidy(j) {
   j.search = [j.title, j.company, j.location, j.place, j.region, ...j.tech, ...j.areas, ...Object.values(j.edits)].join(" ").toLowerCase();
 }
 
-const dialog = $("dialog"), form = $("dialog form"), problem = $("dialog [role=alert]");
+const dialog = $("#adding"), form = $("#adding form"), problem = $("#adding [role=alert]");
 function openAdd() { form.reset(); problem.hidden = true; dialog.showModal(); }
 form.querySelector("[value=cancel]").onclick = () => dialog.close();
 form.onsubmit = async e => {
   e.preventDefault();
-  try { await post("/api/add", Object.fromEntries(new FormData(form))); dialog.close(); await load(); go(6); }
+  try { await post("/api/add", Object.fromEntries(new FormData(form))); dialog.close(); await load(); go(tab("Saved")); }
   catch (err) { problem.textContent = "Not added: " + err.message; problem.hidden = false; }
 };
 
@@ -678,7 +808,8 @@ function boxKeys(box, e) {
   e.preventDefault();
 }
 document.onkeydown = e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || dialog.open) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || $("dialog[open]")) return;
+  if (!$("#setup").hidden) { if (e.key === "Escape") go(view, true); return; }
   const box = e.target.closest("#sort select, #filters select");
   if (box) return boxKeys(box, e);
   if (e.target.matches("input, textarea, select")) {
@@ -688,7 +819,7 @@ document.onkeydown = e => {
   const step = {ArrowDown: 1, j: 1, ArrowUp: -1, k: -1}[e.key];
   const marks = current?.deleted ? {c: clearTrash} : WAITING.includes(current?.status) ? {c: followUp, g: () => mark("ghosted"), r: () => mark("rejected")}
                                                   : {s: () => mark("saved"), a: () => mark("applied")};
-  const key = {...marks, d: bin, Delete: bin, u: takeBack, z: () => $("#q").focus(), "/": () => $("#q").focus(), f: openFilters, b: openSort,
+  const key = {...marks, d: bin, Delete: bin, u: takeBack, z: () => $("#q").focus(), "/": () => $("#q").focus(), f: openFilters, b: openSort, ",": openSetup,
                ArrowRight: () => go((view + 1) % VIEWS.length), ArrowLeft: () => go((view + VIEWS.length - 1) % VIEWS.length),
                o: () => $(".actions a")?.click(), Escape: () => asking ? closeAsk() : document.body.classList.remove("reading")}[e.key];
   if (step) { const j = shown[shown.indexOf(current) + step]; if (j) select(j); }
@@ -703,10 +834,13 @@ async function load() {
   const data = await (await fetch("/api/jobs")).json();
   today = new Date().setHours(0, 0, 0, 0);
   visit.loaded = loading;
-  mySkills = data.skills;
+  ({settings, choices} = data);
+  localStorage.setItem("settings", JSON.stringify(settings));
+  buildViews();
   keepVisit();
   jobs = data.jobs.map((j, n) => {
     j = {status: "", notes: "", applied_on: "", contact_on: "", edits: {}, deleted: "", ...j, n, place: named(j.place), region: named(j.region)};
+    j.langs = j.langs.filter(l => !settings.langs.includes(l));
     j.title = j.title.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, "");
     j.description = j.description.replace(/•\s*\n\s*/g, "• ");  // some sites put the bullet on its own line
     // one solid block of text: give it a paragraph every three sentences
@@ -723,7 +857,7 @@ const start = () => jobs.some(VIEWS[0][1]) ? 0 : 1;  // New, or For me when ther
 newVisit();
 view = VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : 0;
 drawTabs(JSON.parse(localStorage.getItem("counts")) || []);
-load().then(() => go(VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : start(), true))
+load().then(() => { go(VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : start(), true); if (!settings.asked) openSetup(); })
       .catch(() => $("#list").replaceChildren(el("p", {className: "empty", textContent: "Couldn't load your internships. Restart the site and refresh this page."})));
 </script>
 </body>
