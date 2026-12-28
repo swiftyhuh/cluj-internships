@@ -76,11 +76,24 @@ DESC_AREAS = {
 TITLE_AREAS = {k: rx(v) for k, v in TITLE_AREAS.items()}
 DESC_AREAS = {k: rx(v) for k, v in DESC_AREAS.items()}
 
+# Signs in a text that the work itself is CS. One loose word isn't: a fundraiser keeps a "database", a buyer does "data analysis".
+CS_SIGNS = {k: rx(v) for k, v in {
+    "language": r"\bpython\b|\bjava\b(?!script)|javascript|typescript|c\+\+|c#|\.net\b|\bphp\b|golang|kotlin|\bsql\b",
+    "building": r"software develop|software engineer|web develop|app develop|(?:back|front)-?end|full-?stack|\bcoding\b|programming (?:language|skill|experience|knowledge)",
+    "tools": r"\bgit(?:hub|lab)?\b|docker|kubernetes|devops|ci/cd|\blinux\b|\breact\b|angular|node\.?js|spring boot|\baws\b",
+    "field": r"machine learning|deep learning|data scien|data engineer|cyber ?secur|penetration test|embedded (?:software|systems)|firmware|fpga|test automation|software testing",
+    "studies": r"computer science|informatica|software engineering degree",
+}.items()}
+# A title made only of these says nothing about the work ("Summer Internship 2027"), so one sign in the text is enough.
+SAYS_NOTHING = rx(r"\b(?:interns?|internships?|trainees?|traineeships?|stagi\w*|practica|students?|working|program\w*|positions?|opportunit\w+|openings?|open|intake|summer|winter|spring|fall|autumn"
+                  r"|year|final|junior|juniors|paid|remote|part|full|time|academy|graduate|master|bachelor|20\d\d|for|the|in|at|of|and|a|our|m|f|d|w|x)\b|[^a-z]")
+SOUNDS_TECHNICAL = rx(r"technical|technolog|tecnolog|\bsap\b|\bsystem|\bsistem|\bdigital health|schwachstellen|math")
+
 # Titles that are clearly not CS. They only drop a job whose title matched nothing more specific than "Software (general)".
 NON_CS = rx(r"financ|account|audit|\btax\b|legal|lawyer|\bhr\b|human resources|recruit|talent|marketing|\bsales\b|procurement"
             r"|purchas|buyer|supply chain|logistic|customer|communication|\bpr\b|office|administrativ|mechanical|civil\b"
             r"|chemical|process engineer|manufacturing|production|quality engineer|constructi|constructor|graphic|interior|\bux\b"
-            r"|product design|business analyst|product (?:manager|owner)|project manag|consult|operation|treasury"
+            r"|product design|business analyst|product (?:manag|owner)|project manag|consult|operation|treasury"
             r"|controlling|payroll|business develop|negocio|ventas|vendas|vertrieb|advisory|help ?desk|service desk|it support|technical support|desktop support|pre-?sales")
 
 # Clearly CS whatever else the title says ("Software Engineer Intern, Trading Systems", "Working Student Production IT").
@@ -200,8 +213,9 @@ def areas(job: Job) -> list[str]:
         return []
     if found:
         return found
-    desc = norm(job.description)  # generic title like "Summer Internship 2027": let the description decide
-    found = [a for a, r in DESC_AREAS.items() if r.search(desc)]
+    desc = norm(job.description)  # the title doesn't say: let the description decide
+    signs = sum(bool(r.search(desc)) for r in CS_SIGNS.values())
+    found = [a for a, r in DESC_AREAS.items() if r.search(desc)] if signs > 1 or signs and (SOUNDS_TECHNICAL.search(title) or not SAYS_NOTHING.sub("", title)) else []
     # UBB only carries offers aimed at computer-science students
     return found or (["Software (general)"] if job.source == "ubb" else [])
 

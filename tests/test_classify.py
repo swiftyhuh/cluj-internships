@@ -198,6 +198,12 @@ class Classify(unittest.TestCase):
             row = classify(job("Software Intern", "India", mode="remote", region="IN", description=text))
             self.assertEqual(row["eligible"], expected, text)
 
+    def test_one_loose_word_in_the_text_does_not_make_a_job_cs(self):
+        for title, text, want in (("Fundraiser Intern", "Keep our donor database up to date.", False), ("Working Student in Planning Team", "Data analysis in Excel and SQL.", False),
+                                  ("Product Management Intern", "SQL, Python. You study computer science.", False), ("Summer Internship 2027", "You write software in Python.", True),
+                                  ("GameDev Internship", "Java, Git and software development.", True), ("SAP Support Intern", "Help our software development teams.", True)):
+            self.assertEqual(bool(classify(job(title, "Cluj-Napoca", description=text))), want, title)
+
     def test_a_title_that_names_a_far_place_is_for_people_there(self):
         anyone = "We hire people from anywhere."
         for title, region, want in (("QA Interns - Pokhara, Nepal", "NP", "restricted"), ("Support Engineer Intern (Seattle, WA)", "", "restricted"),
