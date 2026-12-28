@@ -1088,11 +1088,11 @@ function progress() {
 }
 function drawScan() {
   const last = scanned ? "Last scan " + new Date(scanned).toLocaleString("en-GB", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}) : "No scan yet";
-  $("#scan")?.replaceChildren(...(scan.scanning ? [progress()] : [last + "\u2003", el("button", {title: "Reads every site. Takes about 15 minutes; you can go on using the page.", onclick: scanNow}, "Scan now")]));
+  $("#scan")?.replaceChildren(...(scan.scanning ? [progress()] : [last + "\u2003", el("button", {title: "Reads every site. Takes about 20 minutes; you can go on using the page.", onclick: scanNow}, "Scan now")]));
   $("#first")?.replaceChildren(...firstScan());
 }
 const firstScan = () => scan.scanning ? [`${progress()}. The first jobs show up here in a minute or two.`]
-  : ["No internships yet. A scan reads the job sites and takes about 15 minutes. ", el("button", {onclick: scanNow}, "Scan now")];
+  : ["No internships yet. A scan reads the job sites and takes about 20 minutes. ", el("button", {onclick: scanNow}, "Scan now")];
 const noJobs = () => el("p", {className: "empty", id: "first"}, ...firstScan());
 async function scanNow() {
   try { await post("/api/scan", {}); }

@@ -47,7 +47,7 @@ behind "more to check first" (key M).
 
 Nearly the same job posted several times by one company takes one row: "and 3 more like it" (key X) shows the others.
 
-"Scan now", at the bottom of the list, reads every site: about 15 minutes, and you can go on using the page.
+"Scan now", at the bottom of the list, reads every site: about 20 minutes, and you can go on using the page.
 
 Filters are the underlined words above the list. To keep some for later, press "Save these filters": they get a name and a key (7, 8, 9, 0).
 Press `?` on the website for all keys.
