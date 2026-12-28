@@ -92,7 +92,7 @@ NON_CS_HARD = rx(r"\bsales\b|marketing|procurement|purchas|buyer|legal|lawyer|ju
 
 TECH = {
     "Java": r"\bjava\b(?!script)", "Python": r"python", "C/C++": r"c\+\+|\bembedded c\b|\bc programming",
-    "C#/.NET": r"c#|\.net\b", "JavaScript/TS": r"javascript|typescript", "React": r"\breact", "Angular": r"angular",
+    "C#/.NET": r"c#|\.net\b", "JavaScript/TS": r"javascript|typescript", "React": r"\breact(?:\.?js)?\b", "Angular": r"angular",
     "Node.js": r"node\.?js", "SQL": r"\bsql\b|postgres|mysql", "Go": r"golang", "Rust": r"\brust\b",
     "Kotlin": r"kotlin", "Swift": r"\bswift\b", "PHP": r"\bphp\b", "Cloud": r"\baws\b|azure|\bgcp\b|google cloud",
     "Linux": r"linux", "Docker/K8s": r"docker|kubernetes",

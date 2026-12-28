@@ -60,6 +60,7 @@
   #say option:is(:hover, :focus) { background:var(--key); outline:none; }
   #say option::checkmark { color:var(--accent); }
   .words { display:flex; flex-wrap:wrap; gap:2px 15px; margin-top:5px; }
+  #ownh { padding:3px 0; color:var(--soft); font-size:14px; }
   .words button { padding:3px 0; border-bottom:2px solid transparent; color:var(--accent); font-size:14px; font-weight:500; }
   .words button:hover { color:#dcc2ff; }
   .words button[aria-pressed=true] { color:var(--ink); font-weight:600; border-color:var(--accent); }
@@ -170,7 +171,7 @@
   <div id="say">
     <div><h1 id="count" aria-live="polite"></h1><button id="add" hidden>Add one by hand</button></div>
     <p><span id="filters"></span> sorted by <select id="sort" aria-label="Sort by" title="Key B"></select></p>
-    <div class="words"><span id="own" class="words" style="margin:0"></span><button id="more" title="Key F"></button></div>
+    <div class="words"><span id="ownh">Your filters</span><span id="own" class="words" style="margin:0" role="group" aria-labelledby="ownh"></span><button id="more" title="Key F"></button></div>
     <div id="tabkeys" class="words"></div>
   </div>
   <div id="list" role="listbox" tabindex="0" aria-label="Internships"><p class="empty">Loading your internships</p></div>
@@ -222,11 +223,12 @@ const date = (t = Date.now()) => new Date(t).toLocaleDateString("sv");  // YYYY-
 const stamp = (t = Date.now()) => new Date(t).toLocaleString("sv").replace(" ", "T");
 
 // "New" = found since your last visit. Coming back after 4 hours starts a new visit; a reload doesn't.
-const visit = JSON.parse(localStorage.getItem("visit")) || {since: stamp(Date.now() - DAY), last: Date.now()};
+// On the very first visit nothing is new yet, or New and For me would be the same list.
+const visit = JSON.parse(localStorage.getItem("visit")) || {since: stamp(), last: Date.now(), first: true};
 const keepVisit = () => { visit.last = Date.now(); localStorage.setItem("visit", JSON.stringify(visit)); };
 function newVisit() {
   const gone = Date.now() - visit.last > 4 * HOUR;
-  if (gone && visit.loaded) visit.since = visit.loaded;
+  if (gone && visit.loaded) { visit.since = visit.loaded; visit.first = false; }
   keepVisit();
   return gone;
 }
@@ -326,7 +328,7 @@ const FILTERS = {
   posted: ["Posted", "posted", "at any time", {1: "in the last 24 hours", 3: "in the last 3 days", 7: "in the last week", 30: "in the last month"}, true],
 };
 
-let jobs = [], view = 0, shown = [], current = null, undo = null, picked = {}, more = false, last = "", kept = [picked, {}], spot = {};  // last: the own filter pressed last; kept: the filters of the lists where you look for jobs, and of your own jobs; spot: the open job of each list
+let jobs = [], view = 0, shown = [], current = null, undos = [], picked = {}, more = false, last = "", kept = [picked, {}], spot = {};  // last: the own filter pressed last; kept: the filters of the lists where you look for jobs, and of your own jobs; spot: the open job of each list
 
 const TRACKED = ["status", "notes", "applied_on", "contact_on", "edits", "deleted"];
 const snap = j => Object.fromEntries(TRACKED.map(k => [k, j[k]]));
@@ -366,7 +368,7 @@ function edit(node, j, k, v, e) {
     if (keep && now !== before) {
       const edits = {...j.edits, [k]: now};
       if (!now) delete edits[k];
-      undo = {j, before: {edits: j.edits}};
+      undos.push({j, before: {edits: j.edits}});
       store(j, {edits});
       toast(now ? "Changed" : "Back to the original", true);
     }
@@ -414,7 +416,7 @@ function empty() {
   if (!jobs.length) return "No internships yet. To look for some, run in this folder: uv run python -m jobscraper";
   if (![0, tab("For me")].includes(view)) return EMPTY[VIEWS[view][0]];
   const open = jobs.filter(j => !j.status && !j.deleted && !never(j) && j.eligible !== "restricted");
-  if (view === 0 && open.some(mine)) return EMPTY.New;
+  if (view === 0 && open.some(mine)) return visit.first ? "This is your first visit. Jobs found from now on show up here; the ones found so far are in For me." : EMPTY.New;
   const [n, text] = RULES.map(([ok, text]) => [open.filter(j => !ok(j)).length, text]).sort((a, b) => b[0] - a[0])[0];
   if (n) return `Nothing here now. Of your answers in Settings, this one removes the most jobs (${n}): ${text}.`;
 }
@@ -551,6 +553,7 @@ function pressOwn(t) {
   toList();
 }
 function drawOwn() {
+  $("#ownh").hidden = !settings.tabs.length;
   const button = (text, onclick) => el("button", {onclick}, text);
   $("#own").replaceChildren(...settings.tabs.map((t, i) => {
     const b = el("button", {title: i < 4 ? `Key ${(i + 7) % 10}` : "", onclick: () => pressOwn(t)}, t.name);
@@ -567,9 +570,9 @@ function drawOwn() {
       button(`Rename ${own.name}`, () => nameTab(`Rename ${own.name}`, own.name, name => others(t => [{...t, name}]))),
       button(`Delete ${own.name}`, () => saveTabs(others(() => []), `Filter deleted: ${own.name}`))] : [])].filter(Boolean));
 }
-// undoText: say so and allow taking it back. Without it the caller shows the error itself.
+// undoText: say so and allow taking it back (back: it is itself a step back). Without it the caller shows the error itself.
 // change: old list -> new list. It starts from what is stored: another window may have changed it.
-async function saveTabs(change, undoText) {
+async function saveTabs(change, undoText, back) {
   let before, tabs;
   try {
     before = (await (await fetch("/api/settings")).json()).tabs;
@@ -580,8 +583,9 @@ async function saveTabs(change, undoText) {
   settings.tabs = tabs;
   localStorage.setItem("settings", JSON.stringify(settings));
   drawOwn();
-  undo = undoText ? {tabs: before} : null;  // an older undo would bring back the old list, without this filter
-  if (undoText) { toast(undoText, true); toList(); }
+  if (!undoText) undos = undos.filter(u => !u.tabs);  // an older step would bring back the old list, without this filter
+  else if (!back) undos.push({tabs: before});
+  if (undoText) { toast(undoText, undos.length); toList(); }
 }
 function nameTab(title, name, tabs) {
   const box = $("#naming"), form = box.querySelector("form"), problem = box.querySelector("[role=alert]");
@@ -790,7 +794,7 @@ function mark(status, exact) {
 const bin = () => current && apply({deleted: current.deleted ? "" : stamp()}, current.deleted ? "Restored" : "Deleted");
 function clearTrash() {
   const n = jobs.filter(VIEWS[tab("Deleted")][1]).length;
-  undo = {cleared};
+  undos.push({cleared});
   localStorage.setItem("cleared", cleared = stamp());
   render();
   toList();
@@ -800,7 +804,7 @@ const followUp = () => apply({contact_on: date()}, "Followed up");
 // Save a change to the current job and move on to the next one if this one left its group.
 function apply(change, what, stay) {
   const j = current, was = j.section, next = shown[shown.indexOf(j) + 1] || shown[shown.indexOf(j) - 1];
-  undo = {j, before: Object.fromEntries(Object.keys(change).map(k => [k, j[k]]))};  // only this: a note written since stays
+  undos.push({j, before: Object.fromEntries(Object.keys(change).map(k => [k, j[k]]))});  // only this: a note written since stays
   store(j, change);
   if (next && (!VIEWS[view][1](j) || (!stay && j.section !== was))) current = next;
   render();
@@ -831,18 +835,21 @@ async function comeBack() {
 }
 document.addEventListener("visibilitychange", comeBack);
 addEventListener("focus", comeBack);
+// U again takes back the step before, as far as the page has been open.
 function takeBack() {
-  if (!undo) return;
-  const {j, before, tabs} = undo;
-  if (tabs) { undo = null; saveTabs(() => tabs, "Taken back"); return; }
-  if (j) {
-    store(j, before);
+  const step = undos.pop();
+  if (!step) return toast("Nothing more to take back");
+  if (step.tabs) return saveTabs(() => step.tabs, "Taken back", true);
+  let what = "trash cleared";
+  if (step.j) {
+    const j = jobs.find(x => x.key === step.j.key) || step.j;  // the list may have been loaded again since
+    store(j, step.before);
     current = j;
-  } else localStorage.setItem("cleared", cleared = undo.cleared);
-  undo = null;
+    what = texts(j, "title");
+  } else localStorage.setItem("cleared", cleared = step.cleared);
   render();
   toList();
-  $("#toast").hidden = true;
+  toast(`Taken back: ${what}`, undos.length);
 }
 function go(i, atOnce) {
   const side = Math.sign(i - view);

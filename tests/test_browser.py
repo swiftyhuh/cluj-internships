@@ -243,6 +243,29 @@ class Lists(Site):
             button.click()
             expect(self.page.locator("#list")).to_be_focused()
 
+    def test_u_takes_back_one_step_after_another(self):
+        for n in range(3):
+            self.job(f"Java Intern {n}", f"2026-12-0{9 - n}")
+        self.answered()
+        page, count = self.page, self.page.locator("#count")
+        page.goto(self.url)
+        for key in "2dds":
+            page.keyboard.press(key)
+        expect(count).to_have_text("0 for me")
+        for left in ("1 for me", "2 for me", "3 for me"):
+            page.keyboard.press("u")
+            expect(count).to_have_text(left)
+        page.keyboard.press("u")
+        expect(page.locator("#toast")).to_contain_text("Nothing more to take back")
+
+    def test_nothing_is_new_on_the_first_visit(self):
+        self.job("Java Intern")
+        self.answered()
+        self.page.goto(self.url)
+        expect(self.page.locator("#count")).to_have_text("1 for me")  # it opens For me
+        self.page.keyboard.press("1")
+        expect(self.page.locator("#list .empty")).to_contain_text("first visit")
+
     def test_each_list_keeps_its_place(self):
         for n in range(4):
             self.job(f"Java Intern {n}", f"2026-12-0{9 - n}")

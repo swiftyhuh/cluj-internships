@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from dataclasses import astuple, fields
 from datetime import datetime
@@ -6,6 +7,8 @@ from datetime import datetime
 from .model import Job
 
 COLS = [f.name for f in fields(Job)]
+# An eJobs page repeats its menus before the text and lists other companies' jobs after it. Cut when read, so stored jobs are clean too.
+EJOBS_TEXT = re.compile(r"Descrierea jobului\s+(.+?)\s*(?:Publicat \d{1,2} \w+\.? \d{4}\b.*)?$", re.S)
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -94,7 +97,10 @@ def scanned_jobs(con: sqlite3.Connection) -> list[Job]:
 
 
 def _job(r: sqlite3.Row) -> Job:
-    return Job(**{c: r[c] or "" for c in COLS})
+    job = Job(**{c: r[c] or "" for c in COLS})
+    if job.source == "ejobs" and (text := EJOBS_TEXT.search(job.description)):
+        job.description = text[1]
+    return job
 
 
 def track(con: sqlite3.Connection, key: str, status: str, notes: str, applied_on: str, edits: dict | None = None,

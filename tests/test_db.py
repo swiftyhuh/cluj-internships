@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from jobscraper import db
+from jobscraper.classify import describe
 from jobscraper.model import Job
 
 
@@ -31,6 +32,17 @@ class OpenJobs(unittest.TestCase):
         for text in ("full text of the job", "full te"):
             db.upsert(self.con, Job("s", "a", "u", "a", description=text), "2026-12-01")
         self.assertEqual(db.open_jobs(self.con, "")[0][0].description, "full text of the job")
+
+    def test_ejobs_text_without_the_sites_menus(self):  # "Reactualizat" once made every eJobs job ask for React
+        page = ("Java Intern Acme Aplică extern Criterii job Full time Vezi mai multe Descrierea jobului You know Java.\n Good luck. "
+                "Publicat 11 Dec. 2026 Reactualizat 28 Dec. 2026 Joburi similare Angular Developer Globex")
+        db.upsert(self.con, Job("ejobs", "1", "u", "Java Intern", description=page), "2026-12-01")
+        job = next(j for j, _ in db.open_jobs(self.con, "") if j.source == "ejobs")
+        self.assertEqual(job.description, "You know Java.\n Good luck.")
+        job.description = "Reactualizat, reactive, ReactJS"
+        self.assertIn("React", describe(job)["tech"])
+        job.description = "Reactualizat, reactive"
+        self.assertNotIn("React", describe(job)["tech"])
 
     def test_found_when_saved_not_when_the_scan_began(self):
         # or a page opened during the scan counts the later jobs as already seen, and New never shows them
