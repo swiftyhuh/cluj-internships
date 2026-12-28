@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 
 from . import config, db, schedule, settings
-from .classify import ELSEWHERE, HIDDEN, UNPAID, describe, drop_reason, hidden, norm, worth_a_look
+from .classify import HIDDEN, UNPAID, describe, drop_reason, hidden, norm, worth_a_look
 from .model import Job
 
 PAGE = Path(__file__).with_name("web.html")
@@ -32,6 +32,8 @@ def open_rows(con: sqlite3.Connection) -> list[dict]:
     global _open
     with _lock:
         stamp = (*con.execute("SELECT MAX(last_seen), COUNT(*) FROM jobs WHERE source <> 'manual'").fetchone(),
+                 *con.execute("SELECT COUNT(*) FROM jobs WHERE last_seen = (SELECT MAX(last_seen) FROM jobs)").fetchone(),
+                 *con.execute("SELECT COUNT(*), SUM(complete) FROM runs").fetchone(),
                  *con.execute("SELECT MAX(checked), SUM(closed) FROM links").fetchone(), date.today())
         if _open[0] != stamp:
             oldest = (datetime.now() - timedelta(days=config.REPORT_DAYS)).isoformat(timespec="seconds")
@@ -59,9 +61,9 @@ def build_rows(rows: list[dict], tracked: list[dict]) -> list[dict]:
     rest.sort(key=lambda r: ("left_out" in r, r["place"] != "Cluj-Napoca", r["eligible"] != "yes", -len(r["description"])))
     merged: dict[tuple, dict] = {}
     for r in tracked + rest:
-        # on-site in two cities is two jobs
-        city = norm(r["region"] or r["location"]) if r.get("left_out") == ELSEWHERE else ""
-        key = (norm(r["title"]).strip(), norm(r["company"]).strip(), city)
+        # on-site in two cities is two jobs; so are two without a company's name
+        here = r["mode"] == "remote" or r["place"] in ("Cluj-Napoca", "Not stated") or r["no_city"] or r["many_cities"]
+        key = (norm(r["title"]), norm(r["company"]) or r["key"], "" if here else norm(r["location"] or r["region"]))
         m = merged.get(key)
         if m and r.get("tracked"):  # two tracked applications never merge into one
             key, m = (*key, r["key"]), None
@@ -97,8 +99,10 @@ def key_for(url: str) -> tuple[str, str]:
 
 
 def save(con: sqlite3.Connection, d: dict) -> None:
-    """Store status, notes, date and rewritten texts of one job. Raises ValueError on anything unexpected."""
-    values = [d.get(k, "") for k in ("key", "status", "notes", "applied_on")]
+    """Store what changed in one job: what d doesn't mention stays, as another window may have changed it.
+    Raises ValueError on anything unexpected."""
+    now = con.execute("SELECT status, notes, applied_on FROM tracking WHERE key = ?", (str(d.get("key")),)).fetchone() or ("",) * 3
+    values = [d.get("key", ""), *(d.get(k, old) for k, old in zip(("status", "notes", "applied_on"), now))]
     if not all(isinstance(v, str) for v in values):
         raise ValueError("bad data")
     key, status, notes, applied_on = values
@@ -143,10 +147,10 @@ def add(con: sqlite3.Connection, d: dict) -> None:
     if not title or not company or not re.fullmatch(r"(https?://\S+)?", url):
         raise ValueError("title and company are needed, and the link must start with http")
     job = Job(*key_for(url), url, title, company, location)
-    if row := con.execute("SELECT deleted FROM tracking WHERE key = ?", (job.key,)).fetchone():
-        if not row[0]:
+    if row := con.execute("SELECT deleted, status, notes FROM tracking WHERE key = ?", (job.key,)).fetchone():
+        if not row["deleted"] and (row["status"] or row["notes"]):
             raise ValueError("this job is already in your list")
-        # deleted before: bring it back, since a cleared trash no longer shows it
+        # deleted or no longer tracked: bring it back, since nothing else may show it
         con.execute("UPDATE tracking SET deleted = '', status = COALESCE(NULLIF(status, ''), 'saved') WHERE key = ?", (job.key,))
         return con.commit()
     note = scan_note(con, job)  # before the job itself is stored
@@ -183,11 +187,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, PAGE.read_bytes(), "text/html")
         if self.path in FONTS:
             return self.reply(200, FONTS[self.path].read_bytes(), "font/woff2")
-        if self.path != "/api/jobs":
+        if self.path not in ("/api/jobs", "/api/settings"):
             return self.reply(404, b"{}")
         con = db.connect(str(config.DB_PATH))
         try:
-            data = {"jobs": all_rows(con), **db.scan_info(con), "had": HAD, "settings": settings.load(con), "choices": settings.CHOICES}
+            data = settings.load(con) if self.path == "/api/settings" else {"jobs": all_rows(con), **db.scan_info(con), "had": HAD, "settings": settings.load(con), "choices": settings.CHOICES}
         finally:
             con.close()
         self.reply(200, json.dumps(data, ensure_ascii=False).encode())

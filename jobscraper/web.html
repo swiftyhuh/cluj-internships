@@ -343,7 +343,7 @@ function edit(node, j, k, v, e) {
     if (keep && now !== before) {
       const edits = {...j.edits, [k]: now};
       if (!now) delete edits[k];
-      undo = {j, before: snap(j)};
+      undo = {j, before: {edits: j.edits}};
       store(j, {edits});
       toast(now ? "Changed" : "Back to the original", true);
     }
@@ -505,17 +505,22 @@ const deadline = d => new Date(d + "T00:00").toLocaleDateString("en-GB", {day: "
 function drawTabKeys() {
   const own = VIEWS[view][2], on = Object.keys(picked).length;
   const changed = own && !(on === Object.keys(own).length && Object.entries(picked).every(([k, v]) => own[k] === v));
-  const others = change => settings.tabs.flatMap(t => t.name === VIEWS[view][0] ? change(t) : [t]);
+  const name = VIEWS[view][0], others = change => tabs => tabs.flatMap(t => t.name === name ? change(t) : [t]);
   $("#tabkeys").replaceChildren(...[
     changed && el("button", {onclick: () => saveTabs(others(t => [{...t, filters: {...picked}}]), VIEWS[view][0], "Tab changed")}, "Save to this tab"),
-    (own ? changed : on) && el("button", {onclick: () => nameTab("Save these filters as a tab", "", name => [...settings.tabs, {name, filters: {...picked}}])}, own ? "Save as a new tab" : "Save as tab"),
+    (own ? changed : on) && el("button", {onclick: () => nameTab("Save these filters as a tab", "", name => tabs => [...tabs, {name, filters: {...picked}}])}, own ? "Save as a new tab" : "Save as tab"),
     own && el("button", {onclick: () => nameTab("Rename this tab", VIEWS[view][0], name => others(t => [{...t, name}]))}, "Rename tab"),
     own && el("button", {onclick: () => saveTabs(others(() => []), "For me", `Tab deleted: ${VIEWS[view][0]}`)}, "Delete tab")].filter(Boolean));
 }
 // undoText: say so and allow taking it back. Without it the caller shows the error itself.
-async function saveTabs(tabs, show, undoText) {
-  const before = settings.tabs;
-  try { await post("/api/settings", {tabs}); }
+// change: old list -> new list. It starts from what is stored: another window may have changed it.
+async function saveTabs(change, show, undoText) {
+  let before, tabs;
+  try {
+    before = (await (await fetch("/api/settings")).json()).tabs;
+    tabs = change(before);
+    await post("/api/settings", {tabs});
+  }
   catch (e) { if (!undoText) throw e; return toast(`Not saved: ${e.message}`); }
   settings.tabs = tabs;
   localStorage.setItem("settings", JSON.stringify(settings));
@@ -641,7 +646,8 @@ function drawTracking(j) {
   const status = el("select", {onchange: () => mark(status.value, true)}, new Option("Not tracked", ""),
                     ...Object.entries(STATUS).map(([v, t]) => new Option(t, v, false, v === j.status)));
   const applied = el("input", {type: "date", value: j.applied_on, onchange: () => store(j, {applied_on: applied.value})});
-  const notes = el("textarea", {rows: 1, value: j.notes, onchange: () => store(j, {notes: notes.value})});
+  const notes = el("textarea", {rows: 1, value: j.notes, oninput: () => typing = {key: j.key, notes: notes.value},
+                                  onchange: () => { typing = null; store(j, {notes: notes.value}); }});
   return el("div", {id: "track"}, el("label", {}, "Status", status), el("label", {}, "Applied on", applied), el("label", {}, "Notes", notes));
 }
 
@@ -687,11 +693,14 @@ function toast(text, canUndo) {
   clearTimeout(toast.t);
   toast.t = setTimeout(() => $("#toast").hidden = true, 6000);
 }
+// A note still being typed when the page closes: only a beacon is sent for sure by then.
+let typing = null;
+addEventListener("pagehide", () => typing && navigator.sendBeacon("/api/save", new Blob([JSON.stringify(typing)], {type: "application/json"})));
 async function store(j, change) {
   const before = snap(j);
   Object.assign(j, change);
   tidy(j);
-  try { await post("/api/save", {key: j.key, ...snap(j)}); }
+  try { await post("/api/save", {key: j.key, ...change}); }
   catch (e) { Object.assign(j, before); tidy(j); render(); toast(`Not saved: ${e.message}. Is the site still running?`); }
   return before;
 }
@@ -716,7 +725,7 @@ const followUp = () => apply({contact_on: date()}, "Followed up");
 // Save a change to the current job and move on to the next one if this one left its group.
 function apply(change, what, stay) {
   const j = current, was = j.section, next = shown[shown.indexOf(j) + 1] || shown[shown.indexOf(j) - 1];
-  undo = {j, before: snap(j)};
+  undo = {j, before: Object.fromEntries(Object.keys(change).map(k => [k, j[k]]))};  // only this: a note written since stays
   store(j, change);
   if (next && (!VIEWS[view][1](j) || (!stay && j.section !== was))) current = next;
   render();
@@ -748,7 +757,7 @@ addEventListener("focus", comeBack);
 function takeBack() {
   if (!undo) return;
   const {j, before, tabs} = undo;
-  if (tabs) { undo = null; saveTabs(tabs, "For me", "Taken back"); return; }
+  if (tabs) { undo = null; saveTabs(() => tabs, "For me", "Taken back"); return; }
   if (j) {
     store(j, before);
     current = j;

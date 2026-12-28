@@ -18,8 +18,8 @@ from .sources.freehire import API
 SKIP = re.compile(r"(?:^|\.)(?:linkedin\.com|juniors\.ro|indeed\.com|himalayas\.app|devglobaljobs\.com|startup\.jobs|ubbcluj\.ro)$")
 THING = r"\b(?:job|position|posting|vacancy|role|offer|opening|listing|anuntul|jobul|pozitia|postul)\b"
 CLOSED = re.compile(
-    rf"{THING}[^.!?]{{0,40}}\b(?:no longer (?:available|active|accepting|open|exists?|listed)|has (?:already )?(?:expired|been (?:filled|closed|removed))"
-    r"|(?:is|was) (?:now )?(?:closed|expired|filled|not available|unavailable|removed)|not found|a expirat|nu mai (?:este|e) )"
+    rf"(?<!until the )(?<!until this )(?<!until ){THING}(?:(?!until\b)[^.!?]){{0,40}}\b(?:no longer (?:available|active|accepting|open|exists?|listed)|has (?:already )?(?:expired|been (?:filled|closed|removed))"
+    r"|(?:is|was) (?:now )?(?:closed|expired|filled|not available(?! for\b)|unavailable|removed)|not found|a expirat|nu mai (?:este|e) )"
     r"|no longer accepting applications|not allowed to be viewed|(?:couldn.?t|could not|can.?t) find (?:this|the|that) (?:job|page|position)"
     r"|page not found")
 
@@ -71,15 +71,12 @@ def closed_in_browser(browser, url: str) -> bool | None:
     return says_closed(_soup(html).get_text(" ", strip=True)) or lost(url, browser.last_url)
 
 
-def _same(row: dict) -> tuple[str, str]:
-    return norm(row["title"]), norm(row["company"]).partition(" ")[0]  # "Bosch Romania" on LinkedIn is "Bosch Group" elsewhere
-
-
-def _same_place(row: dict) -> tuple:
+def _same(row: dict) -> tuple:
     """The same job in the same place: a company can close it in one city and keep it in another."""
     where = norm(row["location"])
     near = CLUJ.search(where) or where in ("romania", "ro")
-    return *_same(row), "remote" if row["mode"] == "remote" else "cluj" if near else where
+    return (norm(row["title"]), norm(row["company"]).partition(" ")[0],  # "Bosch Romania" on LinkedIn is "Bosch Group" elsewhere
+            "remote" if row["mode"] == "remote" else "cluj" if near else where)
 
 
 def closed_on_freehire(row: dict, ids: list[str]) -> bool:
@@ -101,9 +98,9 @@ def check(con, browser, rows: list[dict]) -> None:
     # other sites keep a job up after the company closed it: ask freehire about the ones it knows too
     on_freehire = defaultdict(list)
     for r in con.execute("SELECT id, title, company, location, mode FROM jobs WHERE source = 'freehire'"):
-        on_freehire[_same_place(r)].append(r["id"])
+        on_freehire[_same(r)].append(r["id"])
     old = {r["key"] for r in rows if not r["key"].startswith("freehire:")
-           and (ids := on_freehire.get(_same_place(r))) and closed_on_freehire(r, ids)}
+           and (ids := on_freehire.get(_same(r))) and closed_on_freehire(r, ids)}
     for key in old:
         db.record_link(con, key, True, now.isoformat(timespec="seconds"))
     rows = [r for r in rows if r["key"] not in old]

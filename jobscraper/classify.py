@@ -14,7 +14,7 @@ def rx(pattern: str) -> re.Pattern:
     return re.compile(pattern)
 
 
-INTERN = rx(r"\b(interns?|internships?|interships?|stagiar\w*|stagiu|practica|trainee\w*|working student|werkstudent\w*"
+INTERN = rx(r"\b(interns?|internships?|interships?|stagiar\w*|stagi[ui]|practica|practicant\w*|trainee\w*|working student|werkstudent\w*"
             r"|summer student|co-?op|apprentice\w*|student (?:job|program\w*|position|worker|assistant)|studentische\w*"
             r"|academy|bootcamp|pre-?employment"  # company academies / training programs
             # other languages: FR/NL stage(-iaire), alternance, DE Praktikum, ES practicas/practicante/becario,
@@ -24,13 +24,17 @@ INTERN = rx(r"\b(interns?|internships?|interships?|stagiar\w*|stagiu|practica|tr
 NOT_INTERN = rx(r"\b(senior|sr|lead|principal|staff|manager|head|director|architect|coordinator|mentor|recruiter)\b"
                 r"(?!.* intern(?:ship)?\b(?! program))"  # "Cloud Architect Internship" is one, "Internship Manager" isn't
                 r"|graduate (?:program|programme|scheme)")  # graduate programs need a finished degree
+# After "Intern -" or "Intern," such a word names the field: "Internship - Cloud Architect", "Intern, Lead Generation".
+INTERN_FIRST = rx(r"\binterns?(?:hips?)? ?[-,|:(/]")
 # The text itself calls the job an internship ("previous internship" or "our interns" in a regular job don't count).
 INTERN_TEXT = rx(r"\binternship (?:duration|type|period)\b|\b(?:month|months|week|weeks|remote|paid|engineering|this) internship\b"
                  r"|\b(?:as an?|seeking an?|looking for an?)\b[^.]{0,80} intern\b|\b(?:type|level|employment)\W+intern(?:ship)?\b")
 # Explicitly unpaid postings go to the "Left out" tab. Postings that don't mention pay stay.
 UNPAID_TITLE = rx(r"\b(unpaid|voluntar\w*|volunteer\w*|neplatit\w*|neremunerat\w*)\b")
-UNPAID_DESC = rx(r"\bunpaid\b|\bneplatit|\bneremunerat|fara (?:remuneratie|plata)|pe baza de voluntariat"
+UNPAID_DESC = rx(r"\bunpaid\b(?! (?:leave|time off|vacation|holidays?|days?|overtime|breaks?)\b)|\bneplatit|\bneremunerat|fara (?:remuneratie|plata)|pe baza de voluntariat"
                  r"|(?:is|are) not paid|volunteer (?:position|role|basis|internship)|on a voluntary basis")
+# ...unless that is about something else, or denied: "not an unpaid internship", "concediu neplatit", "unpaid leave"
+NOT_THE_PAY = rx(r"\b(?:not|never|no|concedi\w+|zile|parcare\w*)\b[^.,;:!?]*$")
 
 # Areas found in the title. Order matters only for display.
 TITLE_AREAS = {
@@ -77,7 +81,7 @@ NON_CS = rx(r"financ|account|audit|\btax\b|legal|lawyer|\bhr\b|human resources|r
             r"|controlling|payroll|business develop|negocio|ventas|vendas|vertrieb|advisory|help ?desk|service desk|it support|technical support|desktop support|pre-?sales")
 
 # Clearly CS whatever else the title says ("Software Engineer Intern, Trading Systems", "Working Student Production IT").
-CS_ANYWAY = rx(r"software (?:engineer|develop)|softwareentwick|programmer|programming|computer science|(?:production|manufacturing) it\b")
+CS_ANYWAY = rx(r"software (?:engineer|develop|intern)|developer intern|softwareentwick|programmer|programming|computer science|(?:production|manufacturing) it\b")
 
 # Titles with these are never CS internships, even with a tech word in them ("Area Sales Engineer (Electronic...)").
 NON_CS_HARD = rx(r"\bsales\b|marketing|procurement|purchas|buyer|legal|lawyer|juridic|accountant|contabil|recruit|market research|\btrad(?:er|ing)\b|evenimente"
@@ -104,6 +108,9 @@ LANG_REQ = [
     rx(rf"\b({_L})(?: language)?(?: skills)?(?: is)? (?:required|mandatory|a must|is a must|\(?[bc][12]\b)"),
     rx(rf"\blimba (?:\w+ )?({_L})"),
 ]
+# "German is a plus", "no German required": nice to have, or not needed at all
+OPTIONAL = rx(r"^[^.;,]{0,25}\b(?:plus|nice[- ]to[- ]have|advantage|asset|bonus|optional|not (?:required|needed|necessary|mandatory)|preferred|desirable|avantaj)\b")
+NOT_NEEDED = rx(r"\bno (?:\w+ ){0,2}$")
 # Common short words per language, to tell which language a posting is written in.
 STOPWORDS = {
     "English": "the and to of for with you we are our is in on will your this",
@@ -128,7 +135,7 @@ def posting_language(text: str) -> str:
 US_ONLY = rx(r"\b(?:us|u\.s\.|usa|united states|uk|canada)[- ]only|must (?:be )?(?:located|based|reside|live) in the"
              r" (?:us|u\.s\.|united states|uk|canada)|authori[sz]ed to work in the (?:us|u\.s\.|united states)"
              r"|\bu\.?s\.? citizen|green card|security clearance")
-OPEN_REGION = rx(r"anywhere|worldwide|global|europe|\beu\b|emea|romania|\bcet\b|\beet\b|international")
+OPEN_REGION = rx(r"anywhere|worldwide|global|europe|\beu\b|\beea\b|\bcee\b|emea|romania|\bcet\b|\beet\b|international")
 # The text says anyone can apply, whatever country the site put on the job ("anywhere in India" and "for up to 3 weeks" don't count).
 _ANYWHERE = (r"(?:anywhere|any (?:country|location)|worldwide|globally)\b"
              r"(?! (?:in|within|across|inside) (?!(?:the )?(?:world|globe|europe|eu\b))| for (?:up to|\d)| where we)")
@@ -142,7 +149,7 @@ LIMITED = rx(r"(?:must|only)[^.]{0,30} (?:reside|live|located|based)\b(?![^.]{0,
              r"|(?:authori[sz]\w+|eligible|right) to work\b|(?:ready|willing|able|have) to relocate|enrolled[^.]{0,80} in the (?:us|u\.s\.|united states|uk)\b")
 UBB_NOTICE = "UBB announcement"  # company name we give the faculty's own posts; always shown
 NO_PLACE = {"", "remote", "remote job", "not stated"}  # says nothing about who may apply
-CLUJ = rx(r"cluj|floresti|apahida|baciu")
+CLUJ = rx(r"cluj|kolozsvar|klausenburg|floresti|apahida|baciu")
 ROMANIA = rx(r"romania|bucure|bucharest|timisoara|\biasi\b|brasov|sibiu|craiova|oradea")
 EU = set("AT BE BG CH CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT SE SI SK".split())  # Swiss rules are the same for us
 NOT_ABROAD = rx(r"ph\.?d|doctora|master|\bmba\b|werkstudent|working student|apprentic|alternan")
@@ -150,7 +157,7 @@ UNPAID = "it's unpaid"
 FEE = "it asks you to pay a fee"
 HIDDEN = "you hid this company"
 ASKS_FEE = rx(r"\b(?:registration|certificat(?:e|ion)|enrol(?:l?ment)?|training|program(?:me)?|course|internship|joining|onboarding) fees?\b")
-NO_FEE = rx(r"\b(?:no|not|never|without|free|cover\w*|reimburs\w*|sponsor\w*|waive\w*|we pay)\b")  # "we cover certification fees"
+NO_FEE = rx(r"\b(?:no|not|never|without|free|cover\w*|reimburs\w*|sponsor\w*|waive\w*|we pay|none|paid by (?:us|the company|the employer))\b")  # "we cover certification fees"
 ELSEWHERE = "it's not in Cluj or remote"
 
 HYBRID = rx(r"\bhybrid\b(?! (?:multi-?)?cloud)|\bhibrid\b")
@@ -164,7 +171,7 @@ def is_internship(job: Job) -> bool:
     title = norm(job.title)
     # freehire guesses the level and often labels regular jobs as internships; trust it only for the few Cluj ones
     trusted = job.source != "freehire" or CLUJ.search(norm(job.location)) or INTERN_TEXT.search(norm(job.description))
-    return not NOT_INTERN.search(title) and bool(INTERN.search(title) or job.level == "internship" and trusted)
+    return bool(INTERN_FIRST.search(title) or not NOT_INTERN.search(title)) and bool(INTERN.search(title) or job.level == "internship" and trusted)
 
 
 def not_cs(title: str) -> bool:
@@ -217,7 +224,8 @@ def work_time(job: Job) -> str:
 
 def other_languages(job: Job) -> list[str]:
     text = norm(f"{job.title} {job.description}")
-    hits = {m.group(1) for r in LANG_REQ for m in r.finditer(text)}
+    hits = {m.group(1) for r in LANG_REQ for m in r.finditer(text)
+            if not OPTIONAL.search(text[m.end(1):m.end(1) + 60]) and not NOT_NEEDED.search(text[:m.start(1)][-40:])}
     hits |= {m.group(0) for m in re.finditer(rf"\b(?:{_L})\b", norm(job.title))}
     names = {name for name, pat in LANGS.items() for h in hits if re.fullmatch(pat, h)}
     written_in = posting_language(norm(job.description))
@@ -286,6 +294,12 @@ def hidden(company: str, names: list[str]) -> bool:
     return any(f" {n} " in f" {words(company)} " for n in names)
 
 
+def unpaid(job: Job) -> bool:
+    text = norm(job.description)
+    return bool(UNPAID_TITLE.search(norm(job.title))) or any(
+        not NOT_THE_PAY.search(text[max(0, m.start() - 30):m.start()]) for m in UNPAID_DESC.finditer(text))
+
+
 def drop_reason(job: Job) -> str:
     """Why we don't want this job, '' if we do. Rule: Cluj = any work mode, everywhere else = remote only."""
     if job.company == UBB_NOTICE:
@@ -294,7 +308,7 @@ def drop_reason(job: Job) -> str:
         return "the title doesn't say internship"
     if asks_fee(job):  # before unpaid, which the user can allow
         return FEE
-    if UNPAID_TITLE.search(norm(job.title)) or UNPAID_DESC.search(norm(job.description)):
+    if unpaid(job):
         return UNPAID
     if not areas(job):
         return "it doesn't look like CS"

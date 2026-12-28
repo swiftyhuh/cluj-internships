@@ -211,5 +211,91 @@ class OwnTabs(Site):
         self.assertEqual(self.filter("Technology").input_value(), "Java")
 
 
+class Rough(Site):
+    def setUp(self):
+        super().setUp()
+        self.job("Java Intern", mode="remote")
+
+    def second_window(self):
+        other = self.page.context.new_page()
+        other.goto(self.url)
+        other.locator("header nav button", has_text="For me").click()
+        return other
+
+    def save_job(self):
+        with self.page.expect_response("**/api/save"):
+            self.page.keyboard.press("s")
+        self.tab("Saved").click()
+
+    def write_note(self, text):
+        self.save_job()
+        notes = self.page.get_by_label("Notes")
+        notes.fill(text)
+        with self.page.expect_response("**/api/save"):
+            notes.press("Escape")
+
+    def mine(self):
+        return [(t["status"], t["notes"]) for _, _, t in db.tracked_jobs(self.con)]
+
+    def test_a_second_window_keeps_the_note(self):
+        self.answered()
+        self.open_for_me()
+        other = self.second_window()
+        self.write_note("call Ana")
+        with other.expect_response("**/api/save"):
+            other.keyboard.press("a")
+        self.assertEqual(self.mine(), [("applied", "call Ana")])
+
+    def test_a_second_window_keeps_the_tab(self):
+        self.answered()
+        self.open_for_me()
+        other = self.second_window()
+        other.click("summary")
+        for page, name in ((self.page, "First"), (other, "Second")):
+            page.locator("#filters select[aria-label='Work mode']").select_option("remote")
+            page.get_by_role("button", name="Save as tab").click()
+            page.fill("#naming input[name=name]", name)
+            page.click("#naming button:text('Save')")
+            expect(page.locator("header nav button", has_text=name)).to_be_visible()
+        self.assertEqual([t["name"] for t in settings.load(self.con)["tabs"]], ["First", "Second"])
+
+    def test_u_after_writing_a_note_keeps_the_note_or_the_job(self):
+        self.answered()
+        self.open_for_me()
+        self.write_note("call Ana")
+        with self.page.expect_response("**/api/save"):
+            self.page.keyboard.press("u")
+        self.assertTrue(any(status == "saved" or notes == "call Ana" for status, notes in self.mine()))
+
+    def test_a_note_still_being_typed_survives_a_reload(self):
+        self.answered()
+        self.open_for_me()
+        self.save_job()
+        self.page.get_by_label("Notes").fill("call Ana")
+        self.page.reload()
+        expect(self.tab("For me")).to_be_visible()
+        self.assertEqual(self.mine(), [("saved", "call Ana")])
+
+    def test_html_from_a_site_is_only_text_and_an_empty_tab_opens(self):
+        bad = '<img src=x onerror="window.pwned=1">'
+        now = datetime.now().isoformat(timespec="seconds")
+        db.upsert(self.con, Job("s", "x", "javascript:window.pwned=1", f"{bad} Java Intern", "<script>window.pwned=1</script>",
+                                "Cluj-Napoca", description=bad * 3, posted="2031-01-01"), now)
+        db.upsert(self.con, Job("s", "y", "https://x.y/y", "Web Intern \u05de\u05ea\u05de\u05d7\u05d4", "B", "Cluj-Napoca", posted="12/27/2026"), now)
+        self.con.commit()
+        self.answered({"name": "Old", "filters": {"areas": "a field we renamed"}})
+        errors = []
+        self.page.on("pageerror", errors.append)
+        self.open_for_me()
+        rows = self.page.locator("#list .job")
+        expect(rows).to_have_count(3)
+        rows.filter(has_text="<script>").click()
+        expect(self.page.locator("main h1")).to_have_text(f"{bad} Java Intern")
+        expect(self.page.locator("main a")).to_have_count(0)  # no javascript: link
+        self.tab("Old").click()
+        expect(self.page.locator("#list .empty")).to_be_visible()
+        self.assertEqual((self.page.evaluate("window.pwned || 0"), errors), (0, []))
+
+
 if __name__ == "__main__":
     unittest.main()
