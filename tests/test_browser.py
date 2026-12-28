@@ -240,28 +240,75 @@ class ForMe(Site):
 
 
 class ScanNow(Site):
-    def test_the_button_scans_and_shows_what_was_found(self):
-        folder = config.DB_PATH.parent  # the stand-in for a scan writes here, and nobody's real scan is looked at
-        code = ("import sys,time\nfrom datetime import datetime\nfrom jobscraper import db\nfrom jobscraper.model import Job\n"
-                "con = db.connect(sys.argv[1]); now = datetime.now().isoformat(timespec='seconds')\ntime.sleep(1)\n"
-                "db.upsert(con, Job('s', '1', 'https://x.y/1', 'Java Intern', 'Acme', 'Cluj-Napoca'), now); db.record_run(con, 's', now, 1, True)")
-        for p in (mock.patch.object(config, "ROOT", folder), mock.patch.object(web, "_scan", (None, "")),
-                  mock.patch.object(web, "SCAN", ["env", f"PYTHONPATH={Path(web.__file__).parent.parent}", sys.executable, "-c", code, str(config.DB_PATH)])):
+    CODE = ("import sys,time\nfrom datetime import datetime\nfrom jobscraper import db\nfrom jobscraper.model import Job\n"
+            "con = db.connect(sys.argv[1]); now = datetime.now().isoformat(timespec='seconds')\ntime.sleep(1)\n"
+            "db.upsert(con, Job('s', '1', 'https://x.y/1', 'Java Intern', 'Acme', 'Cluj-Napoca'), now); db.record_run(con, 's', now, 1, True)\n")
+
+    def scan(self, code=""):
+        """The website, with a stand-in for the scan: it writes to this test's database, and nobody's real scan is looked at."""
+        for p in (mock.patch.object(config, "ROOT", config.DB_PATH.parent), mock.patch.object(web, "_scan", (None, "")),
+                  mock.patch.object(web, "SCAN", ["env", f"PYTHONPATH={Path(web.__file__).parent.parent}", sys.executable, "-c", self.CODE + code, str(config.DB_PATH)])):
             p.start()
             self.addCleanup(p.stop)
         self.answered()
+        self.page.goto(self.url)
+
+    def ended(self):
+        web._scan[0].wait(10)
+        self.page.evaluate("watchScan()")  # now, not at the next look
+
+    def test_the_button_scans_and_shows_what_was_found(self):
+        self.scan()
         page = self.page
-        page.goto(self.url)
         page.locator("#first button").click()
         expect(page.locator("#first")).to_contain_text("Scanning")
         self.assertEqual(page.evaluate("async () => (await fetch('/api/scan', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})).status"), 400)
-        web._scan[0].wait(10)
-        page.evaluate("watchScan()")  # now, not at the next look
+        page.route("**/api/scan", lambda r: r.abort())  # the website is being restarted
+        page.evaluate("watchScan()")
+        page.unroute("**/api/scan")
+        expect(page.locator("#toast")).to_be_hidden()  # no answer isn't the end of the scan
+        self.ended()
         expect(page.locator("#toast")).to_contain_text("Scan done: 1 new for you")
         expect(page.locator("#list .job b")).to_have_text(["Java Intern"])
 
+    def test_a_scan_that_breaks_still_shows_its_jobs_and_they_are_new_when_you_come_back(self):
+        self.scan("sys.exit(1)")
+        page = self.page
+        page.locator("#first button").click()
+        expect(page.locator("#first")).to_contain_text("Scanning")
+        self.ended()
+        expect(page.locator("#toast")).to_contain_text("stopped with an error")
+        expect(page.locator("#toast")).to_contain_text("1 new for you")
+        page.evaluate("() => { visit.last = Date.now() - 5 * HOUR; comeBack(); }")  # nobody was here since
+        expect(page.locator("#count")).to_have_text("1 new")
+
+    def test_what_you_do_during_the_reload_is_kept(self):
+        self.job("Java Intern")
+        self.answered()
+        page = self.page
+        page.goto(self.url)
+        page.wait_for_selector("#list .job")
+        self.assertFalse(page.evaluate("async () => { const done = reload(); mark('applied'); return await done; }"))
+        self.assertTrue(page.evaluate("reload()"))
+        expect(page.locator("#finds")).to_contain_text("Applications 1")
+
 
 class Lists(Site):
+    def test_a_star_is_not_part_of_the_title(self):
+        self.job("Java Intern")
+        db.track(self.con, "s:Java Intern", "saved", "★ apply", "")
+        self.con.commit()
+        self.answered()
+        page, title = self.page, self.page.locator("#list .job b")
+        page.goto(self.url + "#4")
+        expect(title).to_have_class("can star")
+        title.dblclick()
+        page.keyboard.press("End")
+        page.keyboard.type(" 2027")
+        with page.expect_response("**/api/save"):
+            page.keyboard.press("Enter")
+        self.assertEqual(db.tracked_jobs(self.con)[0][2]["edits"]["title"], "Java Intern 2027")
+
     def test_a_job_added_by_hand_is_the_open_one_and_filters_do_not_hide_it(self):
         self.job("Java Intern", mode="remote")
         self.answered({"name": "Remote", "filters": {"mode": "remote"}})
@@ -360,6 +407,18 @@ class OwnFilters(Site):
         self.page.keyboard.press("u")
         expect(self.own("Office")).to_be_visible()
         self.assertEqual(settings.load(self.con)["tabs"], [{"name": "Office", "filters": {"mode": "hybrid"}}])
+
+    def test_taking_back_keeps_a_filter_from_another_window(self):
+        cluj, remote, java = {"name": "Cluj", "filters": {"place": "Cluj-Napoca"}}, {"name": "Remote", "filters": {"mode": "remote"}}, {"name": "Java", "filters": {"tech": "Java"}}
+        self.answered(cluj, remote)
+        self.open_for_me()
+        self.own("Cluj").click()
+        self.page.get_by_role("button", name="Delete Cluj").click()
+        expect(self.own("Cluj")).to_have_count(0)
+        settings.store(self.con, {"tabs": [remote, java]})  # the other window
+        self.page.keyboard.press("u")
+        expect(self.own("Cluj")).to_be_visible()
+        self.assertEqual(settings.load(self.con)["tabs"], [cluj, remote, java])
 
     def test_number_keys_put_own_filters_on_and_off_in_any_list(self):
         self.answered({"name": "Remote", "filters": {"mode": "remote"}}, {"name": "Java", "filters": {"tech": "Java"}})

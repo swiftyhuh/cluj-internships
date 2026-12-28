@@ -113,7 +113,8 @@ WATCHED = {  # source name: (company in Cluj, page)
 }
 # narrower than INTERN, which has words like "stage" that also mean something else in running text
 ABOUT_INTERNS = re.compile(r"\binterns?(?:hips?)?\b|\bstagi(?:u|i|ar)\w*|\bpractica\b|\btrainees?\b|\bstudents?\b|\bacademy\b|\bwerkstudent|\bpraktik")
-COOKIES = ", ".join(f"[{where}*='{word}' i]" for where in ("id", "class") for word in ("cookie", "consent", "gdpr", "cmplz", "cky-", "onetrust"))
+COOKIES = ", ".join([f"[{where}*='{word}' i]" for where in ("id", "class") for word in ("cookie", "consent", "gdpr", "cmplz", "onetrust")]
+                    + ["[id^='cky-']", "[class^='cky-']", "[class*=' cky-']"])  # not "sticky-"
 JOB_LINK = re.compile(r"job|career|position|vacanc|/o/", re.I)
 
 
@@ -160,8 +161,9 @@ def _watch(name: str, browser, have_details) -> list[Job]:
     if html is None:
         raise RuntimeError(f"couldn't open {page}")
     soup = _soup(html)
+    whole = len(soup.get_text())
     for box in soup.select(COOKIES):  # unless it holds the page itself
-        if not box.decomposed and box.name not in ("html", "body") and not ABOUT_INTERNS.search(norm(box.get_text(" "))):
+        if not box.decomposed and box.name not in ("html", "body") and len(box.get_text()) < whole / 2 and not ABOUT_INTERNS.search(norm(box.get_text(" "))):
             box.decompose()
     text = soup.get_text("\n", strip=True)
     # a set: pages shuffle their quotes and news; other changes on the page don't matter

@@ -56,7 +56,7 @@
   #say select button { overflow:hidden; text-overflow:ellipsis; } #say selectedcontent span { display:none; }  /* the numbers are only for choosing */
   #say select::picker(select) { background:var(--panel); border:1px solid #343a44; border-radius:12px; padding:4px; margin:6px 0; box-shadow:0 12px 32px #0009; }
   #say option { padding:6px 10px; border-radius:8px; color:var(--ink); font-size:14px; font-weight:400; }
-  #say option span { color:var(--soft); margin-left:7px; font-variant-numeric:tabular-nums; }
+  #say option span { color:var(--soft); font-variant-numeric:tabular-nums; }
   #say option:is(:hover, :focus) { background:var(--key); outline:none; }
   #say option::checkmark { color:var(--accent); }
   .words { display:flex; flex-wrap:wrap; gap:2px 15px; margin-top:5px; }
@@ -77,7 +77,7 @@
   .job b, .job.page div { padding-right:48px; }
   .job div { color:var(--soft); font-size:14px; line-height:1.4; }
   .job .age { position:absolute; right:14px; top:12px; color:var(--soft); font-size:14px; font-variant-numeric:tabular-nums; }
-  .job .fits, .job i { color:var(--green); } .job i { font-style:normal; margin-right:6px; }
+  .job .fits, .job b.star::before { color:var(--green); } .job b.star::before { content:"★ "; }
   .job.page { padding:8px 14px 9px; contain-intrinsic-size:auto 38px; } .job.page :is(b, div) { display:inline; } .job.page b { padding:0; margin-right:12px; }
   .job:hover { background:var(--panel); }
   .job[aria-selected=true] { background:#232830; box-shadow:var(--lit), 0 3px 0 #08090b; }
@@ -429,7 +429,7 @@ const and = list => list.join(", ").replace(/, ([^,]*)$/, " and $1");
 function rowOf(j) {
   const age_ = age((sort === "found" ? j.first_seen : sort === "posted" ? j.posted : when(j)).slice(0, 10));
   const title = field("b", j, "title");
-  if (pick(j)) title.prepend(el("i", {role: "img", title: j.notes, ariaLabel: "Worth applying", textContent: "★"}));
+  if (pick(j)) title.classList.add("star");  // drawn by the style: the title can be edited
   if (j.page) return [title, el("div", {textContent: j.page.replace(", check if it's open", "")}), el("span", {className: "age", textContent: age_})];
   const place = texts(j, "where"), hours = j.time !== "unknown" && j.time;
   return [title, el("span", {className: "age", textContent: age_}),
@@ -442,7 +442,7 @@ function rowFor(j) {
   if (j.drawn === sort) return j.row;
   j.drawn = sort;
   j.row = el("div", {className: j.page ? "job page" : "job", id: "job-" + j.n, role: "option", onclick: () => { const other = j !== current; select(j, true); if (other) fadeIn(); }}, ...rowOf(j));
-  j.row.ariaLabel = [texts(j, "title"), texts(j, "company"), texts(j, "where"), j.asks.length && `asks for ${and(j.asks)}`, j.section].filter(Boolean).join(", ");  // Chrome gives rows out of view no name of their own
+  j.row.ariaLabel = [pick(j) && "Worth applying", texts(j, "title"), texts(j, "company"), texts(j, "where"), j.asks.length && `asks for ${and(j.asks)}`, j.section].filter(Boolean).join(", ");  // Chrome gives rows out of view no name of their own
   return j.row;
 }
 // Made ahead while nothing else happens, so the first look at "Everything" is quick too.
@@ -538,7 +538,7 @@ function renderFilters() {
     if (picked[k]) n[picked[k]] ??= 0;  // a picked filter stays, even when no job has it here
     const options = Object.entries(n).sort((a, b) => b[1] - a[1]);
     const s = el("select", {ariaLabel: label, className: picked[k] ? "on" : ""}, el("button", {}, el("selectedcontent")), new Option(k === "place" ? myPlaces() : any, ""),
-                 ...options.map(([v, c]) => { const o = el("option", {value: v, selected: v === picked[k]}, says[v] || v, el("span", {textContent: c})); return o; }));
+                 ...options.map(([v, c]) => { const o = el("option", {value: v, selected: v === picked[k]}, says[v] || v, c && el("span", {textContent: ` (${c})`})); return o; }));
     s.onchange = () => { s.value ? picked[k] = s.value : delete picked[k]; s.className = s.value ? "on" : ""; $("#filters select[aria-label=Location]").options[0].text = myPlaces(); render(); };
     return el("span", {hidden: !(always || more || picked[k])}, lead + " ", s, ", ");
   }));
@@ -594,8 +594,16 @@ async function saveTabs(change, undoText, back) {
   localStorage.setItem("settings", JSON.stringify(settings));
   drawOwn();
   if (!undoText) undos = undos.filter(u => !u.tabs);  // an older step would bring back the old list, without this filter
-  else if (!back) undos.push({tabs: before});
+  else if (!back) undos.push({tabs: backFrom(before, tabs)});
   if (undoText) { toast(undoText, undos.length); toList(); }
+}
+// Takes back only the filter that changed: another window may have saved others since.
+function backFrom(before, tabs) {
+  const not = list => t => !list.some(x => JSON.stringify(x) === JSON.stringify(t));
+  const old = before.find(not(tabs)), now = tabs.find(not(before)), at = before.indexOf(old);
+  if (!old && !now) return list => list;
+  return list => now ? list.flatMap(t => t.name !== now.name ? [t] : old ? [old] : [])
+    : list.some(t => t.name === old.name) ? list : [...list.slice(0, at), old, ...list.slice(at)];
 }
 function nameTab(title, name, tabs) {
   const box = $("#naming"), form = box.querySelector("form"), problem = box.querySelector("[role=alert]");
@@ -788,8 +796,10 @@ async function store(j, change) {
   const before = snap(j);
   Object.assign(j, change);
   tidy(j);
+  saves++;
   try { await post("/api/save", {key: j.key, ...change}); }
   catch (e) { Object.assign(j, before); tidy(j); render(); toast(`Not saved: ${e.message}. Is the site still running?`); }
+  saves++;  // begun and done: a list read in between may lack it
   return before;
 }
 function mark(status, exact) {
@@ -831,7 +841,7 @@ async function comeBack() {
   if (!$("#setup").hidden) return;  // don't lose half-filled settings
   if (!opened && newVisit()) { await load(); return go(start()); }  // the tab was left open: fetch what's new
   if (!opened || Date.now() - opened.at < 3000) return;
-  const {j} = opened;
+  const j = jobs.find(x => x.key === opened.j.key) || opened.j;  // the list may have been loaded again since
   opened = null;
   if (!shown.includes(j) || j.deleted || ACTIVE.includes(j.status)) return;
   asking = j;
@@ -849,7 +859,7 @@ addEventListener("focus", comeBack);
 function takeBack() {
   const step = undos.pop();
   if (!step) return toast("Nothing more to take back");
-  if (step.tabs) return saveTabs(() => step.tabs, "Taken back", true);
+  if (step.tabs) return saveTabs(step.tabs, "Taken back", true);
   let what = "trash cleared";
   if (step.j) {
     const j = jobs.find(x => x.key === step.j.key) || step.j;  // the list may have been loaded again since
@@ -1001,15 +1011,19 @@ document.onkeydown = e => {
   e.preventDefault();
 };
 
-async function load() {
-  const loading = stamp();
+// quiet: the page asks by itself, after a scan. Then it gives way to what you did meanwhile (false), and its jobs count as seen only once you're back.
+let saves = 0, arrived = "";
+for (const e of ["keydown", "pointerdown"]) addEventListener(e, () => { if (arrived) { visit.loaded = arrived; arrived = ""; } }, true);
+async function load(quiet) {
+  const loading = stamp(), saved = saves;
   const data = await (await fetch("/api/jobs")).json();
+  if (quiet && (busy() || saves !== saved)) return false;
   today = new Date().setHours(0, 0, 0, 0);
-  visit.loaded = loading;
+  if (quiet) arrived = loading;
+  else { visit.loaded = loading; arrived = ""; keepVisit(); }
   ({settings, choices} = data);
   localStorage.setItem("settings", JSON.stringify(settings));
   document.documentElement.classList.toggle("still", settings.motion === false);
-  keepVisit();
   jobs = data.jobs.map((j, n) => {
     j = {status: "", notes: "", applied_on: "", contact_on: "", edits: {}, deleted: "", ...j, n, place: named(j.place), region: named(j.region)};
     // A company's own internship page, watched by the scan (companies.py): it isn't a job, so the company is its title.
@@ -1027,9 +1041,10 @@ async function load() {
   scanned = data.scanned;
   drawScan();
   $("#trouble").textContent = data.warnings.join(", ");
+  return true;
 }
 // Scan now: the website starts the same scan as the terminal, then asks how far it is.
-let scan = {}, scanned = "", watching = 0;
+let scan = {}, scanned = "", watching = 0, before = null;  // before: the jobs we had when the scan began
 function progress() {
   return !scan.site ? "Scanning" : scan.site < scan.sites ? `Scanning, site ${scan.site} of ${scan.sites}` : "Scanning, checking which jobs are still open";
 }
@@ -1050,34 +1065,40 @@ async function scanNow() {
 const busy = () => !$("#setup").hidden || $("dialog[open]") || asking || document.activeElement.matches("input, textarea, select, [contenteditable]");
 async function watchScan() {
   clearTimeout(watching);
-  const was = scan.scanning;
   let now;
-  try { now = await (await fetch("/api/scan")).json(); } catch { now = {}; }
-  const done = was && !now.scanning;
-  if (done && busy()) return watching = setTimeout(watchScan, 3000);  // don't change the list under someone's hands
+  try {
+    const r = await fetch("/api/scan");
+    if (!r.ok) return;
+    now = await r.json();
+  }
+  catch { if (scan.scanning) watching = setTimeout(watchScan, 10000); return; }  // the website is being restarted: the scan may go on
+  if (now.scanning) before ??= new Set(jobs.map(j => j.key));
+  if (scan.scanning && !now.scanning) {
+    if (!await reload()) return watching = setTimeout(watchScan, 3000);
+    const n = jobs.filter(j => !before.has(j.key) && mine(j) && sure(j)).length;
+    before = null;
+    toast(`${now.failed ? "The scan stopped with an error, which the website's terminal shows" : "Scan done"}: ${n} new for you`);
+  }
   scan = now;
   drawScan();
-  if (done) {
-    if (scan.failed) return toast("The scan stopped with an error. The terminal of the website says why.");
-    const had = new Set(jobs.map(j => j.key));
-    await reload();
-    const n = jobs.filter(j => !had.has(j.key) && mine(j) && sure(j)).length;
-    toast(`Scan done: ${n} new for you`);
-  } else if (scan.scanning) {
-    if (jobs.length < 200 && scan.site > 1 && !busy()) await reload();  // a first scan: show jobs as they come
-    watching = setTimeout(watchScan, jobs.length < 200 ? 15000 : 4000);
-  }
+  if (!scan.scanning) return;
+  if (jobs.length < 200 && scan.site > 1) await reload();  // a first scan: show jobs as they come
+  watching = setTimeout(watchScan, jobs.length < 200 ? 15000 : 4000);
 }
-// The jobs again, with the same one open.
+// The jobs again, with the same one open. False: not now, someone is using the page, or the website didn't answer.
 async function reload() {
+  const last = visit.last;
+  if (busy()) return false;
+  try { if (!await load(true)) return false; } catch { return false; }
   const old = current, top = $("main").scrollTop;
-  await load();
   spot = {};
   current = jobs.find(j => j.key === old?.key) || null;
   if (current) current.description ??= old.description;
   renderFilters();
   render();
-  if (current?.key === old?.key) $("main").scrollTop = top;
+  if (current && current.key === old?.key) $("main").scrollTop = top;
+  visit.last = last;  // the page did this, not you
+  return true;
 }
 const start = () => jobs.some(j => VIEWS[0][1](j) && sure(j)) ? 0 : 1;  // New, or For me when there's nothing new
 newVisit();

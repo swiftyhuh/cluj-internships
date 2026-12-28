@@ -215,10 +215,14 @@ def scanning() -> bool:
 
 def scan_state(con: sqlite3.Connection) -> dict:
     """site: how many sites our own scan has begun to read."""
+    global _scan
+    running = scanning()
+    if running and _scan[0] and _scan[0].poll() is not None:
+        _scan = (None, "")  # another scan, not from here: how ours ended no longer matters
     child, since = _scan
     ours = bool(child) and child.poll() is None
     site = con.execute("SELECT COUNT(*) FROM runs WHERE started >= ?", (since,)).fetchone()[0] if ours else 0
-    return {"scanning": scanning(), "site": site, "sites": len(SOURCES), "failed": bool(child and child.poll())}
+    return {"scanning": running, "site": site, "sites": len(SOURCES), "failed": bool(child and child.poll())}
 
 
 def start_scan(_con: sqlite3.Connection, _d: dict) -> None:

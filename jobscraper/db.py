@@ -44,7 +44,8 @@ def upsert(con: sqlite3.Connection, job: Job, now: str) -> None:
     # A field the source left empty this time keeps its stored value (e.g. description fetched on an earlier run).
     updates = ", ".join(f"{c} = COALESCE(NULLIF(excluded.{c}, ''), jobs.{c})" for c in COLS if c != "description")
     # some lists only carry the start of the text: keep the longer one
-    updates += (", description = CASE WHEN LENGTH(excluded.description) >= LENGTH(jobs.description)"
+    # ...except a watched company page, read again (it sends no title, see companies.py): there the newest text counts
+    updates += (", description = CASE WHEN (excluded.title = '' AND excluded.description <> '') OR LENGTH(excluded.description) >= LENGTH(jobs.description)"
                 " THEN excluded.description ELSE jobs.description END")
     con.execute(
         f"INSERT INTO jobs (key, {', '.join(COLS)}, first_seen, last_seen)"

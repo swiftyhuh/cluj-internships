@@ -33,6 +33,12 @@ class OpenJobs(unittest.TestCase):
             db.upsert(self.con, Job("s", "a", "u", "a", description=text), "2026-12-01")
         self.assertEqual(db.open_jobs(self.con, "")[0][0].description, "full text of the job")
 
+    def test_a_watched_page_read_again_replaces_its_text(self):  # shorter, now that the cookie banner is cut
+        for title, text in (("Software internship page, check if it's open", "We use cookies. Internship"), ("", "Internship")):
+            db.upsert(self.con, Job("s", "page", "u", title, description=text), "2026-12-01")
+        job = next(j for j, _ in db.open_jobs(self.con, "") if j.id == "page")
+        self.assertEqual((job.title[:8], job.description), ("Software", "Internship"))
+
     def test_ejobs_text_without_the_sites_menus(self):  # "Reactualizat" once made every eJobs job ask for React
         page = ("Java Intern Acme Aplică extern Criterii job Full time Vezi mai multe Descrierea jobului You know Java.\n Good luck. "
                 "Publicat 11 Dec. 2026 Reactualizat 28 Dec. 2026 Joburi similare Angular Developer Globex")
