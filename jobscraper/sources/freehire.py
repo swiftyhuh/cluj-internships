@@ -1,14 +1,17 @@
 """freehire.me: open-source tech-job search engine that indexes company careers pages (ATS) and boards.
 Public API, no key needed for personal use: https://freehire.me/docs/api"""
 import math
+from collections.abc import Iterator
 
 from .. import config
-from ..classify import EU, UNPAID, drop_reason, eligibility, is_internship
-from ..fetch import get_json
+from ..classify import EU, is_internship
+from ..fetch import get_json, unread
 from ..model import Job
 from .remote_boards import _day, _plain
 
 API = "https://freehire.me/api/v1/jobs"
+SEARCH = "https://freehire.me/api/v1/agent/jobs/search"  # as /jobs/search, with the whole text of each job
+PAGE = 100
 MODE = {"remote": "remote", "hybrid": "hybrid", "onsite": "on-site"}
 TIME = {"full_time": "full-time", "part_time": "part-time"}
 REGION = {"global": "Worldwide", "eu": "Europe", "uk": "UK", "north_america": "North America", "latam": "Latin America",
@@ -31,22 +34,42 @@ def _time(j: dict) -> str:
     return TIME.get((j.get("enrichment") or {}).get("employment_type"), "")
 
 
-def _query(params: dict) -> list[dict]:
-    rows, offset = [], 0
-    while offset < 10_000:  # API refuses offset + limit > 10000
-        data = get_json(f"{API}/search", {**params, "limit": 100, "offset": offset}, delay=0.3)
+def _query(params: dict, splits: tuple = ("source", "category")) -> dict[str, dict]:
+    """Every job of a search, by id. Past the first page freehire can repeat some jobs and skip others, whatever the order,
+    so a longer search is split into parts of one page: by the site a job came from, then by category."""
+    rows, offset, total = {}, 0, 1
+    while offset < total:
+        data = get_json(SEARCH, {**params, "limit": PAGE, "offset": offset}, delay=0.3)
         if not data:
-            break
-        rows += data["data"]
-        offset += 100
-        if offset >= data["meta"]["total"]:
-            break
-    else:  # shortcut: the rest is lost; split the search (e.g. by region) if this ever prints
-        print(f"    ! freehire {params}: over 10000 results, only the first 10000 read")
+            return rows
+        total = data["meta"]["total"]
+        if total > PAGE and splits:
+            for part in _parts(params, splits[0]):
+                rows |= _query({**params, **part}, splits[1:])
+            return rows
+        rows |= {j["public_slug"]: j for j in data["data"]}
+        offset += PAGE
+    if len(rows) < total - 5:  # a few may close while we read
+        print(f"    ! freehire {params}: {len(rows)} of {total} jobs read")
+        unread.pages += 1
     return rows
 
 
-def fetch(_browser, have) -> list[Job]:
+def _parts(params: dict, facet: str) -> list[dict]:
+    """Filters that cut a search into parts: small values together while they fit on a page, and the jobs without a value."""
+    found = get_json(f"{API}/facets", params, delay=0.3)
+    counts = found["data"]["facets"].get(facet, {}) if found else {}
+    parts, room = [], 0
+    for value, count in sorted(counts.items(), key=lambda c: c[1]):
+        if count > room:
+            parts.append([])
+            room = PAGE
+        parts[-1].append(value)
+        room -= count
+    return [{facet: ",".join(p)} for p in parts] + [{f"{facet}_exclude": ",".join(counts)}]
+
+
+def fetch(_browser, _have) -> Iterator[Job]:
     # by when freehire first saw a job: a third of the internships are over a day old by then, so the posting date would lose them
     age = {"open_within_days": math.ceil(config.MAX_AGE_HOURS / 24)} if config.MAX_AGE_HOURS else {}
     # Never exclude what freehire calls "stale": that includes jobs a month old and still open.
@@ -63,15 +86,17 @@ def fetch(_browser, have) -> list[Job]:
     # On-site in the EU only for well-known companies: all of them would be over 100,000.
     searches += [{"company_slug": ",".join(config.BIG_COMPANIES), "countries": ",".join(sorted(EU)), **level, "posted_within_days": 365, **age}
                  for level in ({"seniority": "intern"}, {"employment_type": "internship"})]
-    # By word for remote too: some have no intern tag. Words match the whole text, so keep only internships.
-    by_word = [{"work_mode": "remote", "q": q, "posted_within_days": 365, **age}
+    # By word for remote too: some have no intern tag. Words also match parts of other words, so keep only internships.
+    by_word = [{"work_mode": "remote", "q": q, "q_fields": "title", "posted_within_days": 365, **age}
                for q in ("intern", "internship", "trainee", "academy", "apprentice", "praktikum", "werkstudent", "bootcamp",
                          '"working student"', '"co-op"')]
-    jobs: dict[str, Job] = {}
+    seen = set()
     for params in searches + by_word:
         rows = _query(params)
         print(f"    freehire {str(params)[:120]}: {len(rows)}")
-        for j in rows:
+        for j in rows.values():
+            if j["public_slug"] in seen:
+                continue
             e = j.get("enrichment") or {}
             job = Job(
                 source="freehire", id=j["public_slug"],
@@ -85,11 +110,5 @@ def fetch(_browser, have) -> list[Job]:
                 deadline=_day(j.get("application_deadline")), copies=str((j.get("reality") or {}).get("mass_posting_count") or ""),
             )
             if params not in by_word or is_internship(job):
-                jobs[job.id] = job
-    # Search results cut the text at 1000 characters, often before hours and languages: get all of it for jobs you could take,
-    # and once for new jobs labelled as another country, because the text may say anyone can apply.
-    for job in jobs.values():
-        if drop_reason(job) in ("", UNPAID) and (eligibility(job) != "restricted" or not have(job.key)):
-            full = get_json(f"{API}/{job.id}", delay=0.15) or {}
-            job.description = _plain(full.get("data", {}).get("description")) or job.description
-    return list(jobs.values())
+                seen.add(job.id)
+                yield job

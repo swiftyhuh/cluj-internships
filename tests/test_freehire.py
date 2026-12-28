@@ -1,5 +1,6 @@
 """freehire searches: a job must not be lost to freehire's own labels. No network."""
 import unittest
+from collections import Counter
 from unittest import mock
 
 from jobscraper.classify import classify, worth_a_look
@@ -12,14 +13,12 @@ JOB = {"public_slug": "bosch-1", "title": "Working Student Embedded ADAS Softwar
 class Freehire(unittest.TestCase):
     def test_untagged_stale_cluj_job_is_found(self):
         def api(url, params=None, **_):
-            if params is None:
-                return {"data": {"description": "C++ and Python"}}
             tagged = "seniority" in params or "employment_type" in params
             hit = not tagged and "reality_exclude" not in params and params.get("cities") == "Cluj-Napoca"
             return {"data": [JOB] if hit else [], "meta": {"total": int(hit)}}
         with mock.patch.object(freehire, "get_json", api):
             (job,) = freehire.fetch(None, None)
-        self.assertEqual((job.description, classify(job)["place"]), ("C++ and Python", "Cluj-Napoca"))
+        self.assertEqual((job.description, classify(job)["place"]), ("C++", "Cluj-Napoca"))
 
     def test_big_company_on_site_in_the_eu_is_asked_for(self):
         stripe = {**JOB, "public_slug": "stripe-1", "title": "Software Engineer, Intern", "company": "Stripe", "location": "Dublin", "countries": ["ie"]}
@@ -36,28 +35,34 @@ class Freehire(unittest.TestCase):
         regular = {**evowill, "public_slug": "regular-1", "title": "Python Developer"}  # only its text has the word
 
         def api(url, params=None, **_):
-            if params is None:
-                return {}
             hits = [evowill, regular] if params.get("work_mode") == "remote" and params.get("q") == "internship" else []
             return {"data": hits, "meta": {"total": len(hits)}}
         with mock.patch.object(freehire, "get_json", api):
             self.assertEqual([j.id for j in freehire.fetch(None, lambda key: False)], ["evowill-1"])
 
-    def test_new_foreign_job_gets_its_full_text_once(self):
-        acme = {**JOB, "public_slug": "acme-1", "title": "Frontend Engineer - Internship", "company": "Acme", "location": "India",
-                 "work_mode": "remote", "countries": ["in"], "description": "React and"}
-        opened = []
+    def test_long_search_is_split_so_no_job_is_skipped(self):
+        found = [{**JOB, "public_slug": f"{source}-{i}", "source": source, "category": "qa" if i % 2 else ""}
+                 for source, n in (("big", 150), ("small", 40), ("tiny", 30), ("", 20)) for i in range(n)]
 
-        def api(url, params=None, **_):
-            if params is None:
-                opened.append(url)
-                return {"data": {"description": "React and more. We are remote-first and we hire globally."}}
-            return {"data": [acme], "meta": {"total": 1}}
+        def pick(j, params):
+            return all(j[f] in params[f].split(",") if f in params else True for f in ("source", "category")) and all(
+                j[f] not in params[f"{f}_exclude"].split(",") for f in ("source", "category") if f"{f}_exclude" in params)
+
+        def api(url, params, **_):
+            hits = [j for j in found if pick(j, params)]
+            if url.endswith("/facets"):
+                return {"data": {"facets": {f: Counter(j[f] for j in hits if j[f]) for f in ("source", "category")}}}
+            self.assertEqual(params["offset"], 0, "never past the first page")
+            return {"data": hits[:100], "meta": {"total": len(hits)}}
         with mock.patch.object(freehire, "get_json", api):
-            (new,) = freehire.fetch(None, lambda key: False)
-            (known,) = freehire.fetch(None, lambda key: key == "freehire:acme-1")
-        self.assertEqual((classify(new)["eligible"], len(opened)), ("unclear", 1))
-        self.assertEqual(classify(known)["eligible"], "restricted")  # the database keeps the longer text it already has
+            self.assertEqual(len(freehire._query({})), 240)
+
+    def test_missing_jobs_make_the_scan_incomplete(self):
+        def api(url, params, **_):  # the same page again and again
+            return {"data": {"facets": {}}} if url.endswith("/facets") else {"data": [JOB] * 100, "meta": {"total": 300}}
+        with mock.patch.object(freehire, "get_json", api), mock.patch.object(freehire, "unread", mock.Mock(pages=0)) as unread, mock.patch("builtins.print"):
+            freehire._query({})
+        self.assertEqual(unread.pages, 1)
 
     def test_quick_scan_goes_by_when_freehire_found_the_job(self):
         asked = []
@@ -66,7 +71,7 @@ class Freehire(unittest.TestCase):
             asked.append(params)
             return {"data": [], "meta": {"total": 0}}
         with mock.patch.object(freehire, "get_json", api), mock.patch.object(freehire.config, "MAX_AGE_HOURS", 24):
-            freehire.fetch(None, None)
+            list(freehire.fetch(None, None))
         self.assertEqual({p["open_within_days"] for p in asked}, {1})
         self.assertNotIn(1, [p.get("posted_within_days") for p in asked])
 
@@ -76,7 +81,7 @@ class Freehire(unittest.TestCase):
 
         def read(j):
             with mock.patch.object(freehire, "get_json", lambda url, params=None, **_: {"data": [j], "meta": {"total": 1}} if params else {}):
-                return freehire.fetch(None, lambda key: False)[0]
+                return next(freehire.fetch(None, None))
         row = classify(read(intern))
         self.assertEqual((row["time"], row["deadline"], row["many_cities"], row["eligible"]), ("part-time", "2027-01-10", True, "yes"))
         for least, most, hours in ((20, 40, "full/part-time"), (15, None, "part-time"), (35, 40, "full-time"), (None, None, "")):
