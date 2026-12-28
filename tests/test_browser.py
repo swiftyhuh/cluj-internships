@@ -115,6 +115,23 @@ class Settings(Site):
         expect(form.locator("select[name=quick]")).to_have_value("4")
 
 
+class Motion(Site):
+    def test_animations_can_be_turned_off(self):
+        self.job("Java Intern")
+        self.answered()
+        page = chrome.new_page(reduced_motion="no-preference")
+        self.addCleanup(page.close)
+        page.goto(self.url)
+        moves = "() => { go(1); go(2); return $('#list').getAnimations().length }"
+        expect(page.locator(".job")).to_have_count(1)
+        self.assertGreater(page.evaluate(moves), 0)
+        page.keyboard.press(",")
+        page.get_by_label("Show animations").uncheck()
+        page.click("#setup button:text('Save')")
+        expect(page.locator("#toast")).to_be_visible()
+        self.assertEqual(page.evaluate(moves), 0)
+
+
 class Keys(Site):
     def test_arrows_move_s_saves_a_applies_d_deletes_u_takes_back(self):
         for title, posted in (("Java Intern A", "2026-12-03"), ("Java Intern B", "2026-12-02"), ("Java Intern C", "2026-12-01")):
@@ -186,6 +203,54 @@ class Rows(Site):
         expect(self.page.locator("#list .fits")).to_have_text(["Asks for Java and Python"])
         self.page.locator("#list .job", has_text="Initech").click()
         expect(self.page.locator("#company")).to_have_text("Internship page, check if it's open")
+
+
+class Texts(Site):
+    def test_a_text_comes_when_its_job_is_opened(self):
+        now = datetime.now().isoformat(timespec="seconds")
+        db.upsert(self.con, Job("s", "a&b", "https://x.y/1", "Java Intern", "Acme", "Paris", "remote", region="France", description="Pays 900 EUR per month."), now)
+        self.con.commit()
+        self.answered()
+        self.page.goto(self.url + "#3")
+        expect(self.page.locator("#text")).to_have_text("Pays 900 EUR per month.")
+        expect(self.page.locator("main dl")).to_contain_text("900 EUR per month")
+        self.assertIsNone(self.page.evaluate("async () => (await (await fetch('/api/jobs')).json()).jobs[0].description ?? null"))
+        self.assertEqual(self.page.evaluate("async () => (await fetch('/api/text?key=nothing')).status"), 404)
+
+
+class Lists(Site):
+    def test_a_job_added_by_hand_is_the_open_one_and_filters_do_not_hide_it(self):
+        self.job("Java Intern", mode="remote")
+        self.answered({"name": "Remote", "filters": {"mode": "remote"}})
+        page = self.page
+        page.goto(self.url)
+        for key in "2s27":  # one saved before, and a filter on where you look for jobs
+            page.keyboard.press(key)
+        page.keyboard.press("4")
+        page.click("#add")
+        page.fill("#adding input[name=company]", "Globex")
+        page.fill("#adding input[name=title]", "Summer Intern")
+        page.keyboard.press("Enter")
+        expect(page.locator("main h1")).to_have_text("Summer Intern")
+        expect(page.locator("#count")).to_have_text("2 saved")
+
+    def test_after_a_pressed_button_the_keys_stay_on_the_list(self):
+        self.job("Java Intern")
+        self.answered()
+        self.page.goto(self.url)
+        self.page.keyboard.press("2")
+        for button in (self.page.get_by_role("button", name="Save", exact=True), self.page.get_by_role("button", name="Undo", exact=True)):
+            button.click()
+            expect(self.page.locator("#list")).to_be_focused()
+
+    def test_each_list_keeps_its_place(self):
+        for n in range(4):
+            self.job(f"Java Intern {n}", f"2026-12-0{9 - n}")
+        self.answered()
+        self.page.goto(self.url)
+        for key in ("2", "ArrowDown", "ArrowDown", "4", "2"):
+            self.page.keyboard.press(key)
+        expect(self.page.locator("#list [aria-selected=true] b")).to_have_text("Java Intern 2")
 
 
 class OwnFilters(Site):

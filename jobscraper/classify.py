@@ -1,10 +1,13 @@
 """Decide if a posting is a CS internship we want, and label it for the website."""
 import re
 import unicodedata
+from collections import Counter
+from functools import lru_cache
 
 from .model import Job
 
 
+@lru_cache(maxsize=16)  # the checks of one job read the same few texts again and again
 def norm(s: str) -> str:
     """lowercase, one line, Romanian diacritics stripped (ș -> s), so one regex covers RO and EN text."""
     return " ".join(unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower().split())
@@ -130,7 +133,8 @@ def posting_language(text: str) -> str:
     words = re.findall(r"[a-z]+", text)
     if len(words) < 40:
         return ""
-    return max(STOPWORDS, key=lambda lang: sum(w in STOPWORDS[lang] for w in words))
+    count = Counter(words)
+    return max(STOPWORDS, key=lambda lang: sum(count[w] for w in STOPWORDS[lang]))
 
 US_ONLY = rx(r"\b(?:us|u\.s\.|usa|united states|uk|canada)[- ]only|must (?:be )?(?:located|based|reside|live) in the"
              r" (?:us|u\.s\.|united states|uk|canada)|authori[sz]ed to work in the (?:us|u\.s\.|united states)"
@@ -170,8 +174,9 @@ FULL = rx(r"full[- ]time|\b40 ?(?:h|hours|ore)\b|norma intreaga|\b8 ?(?:ore|hour
 def is_internship(job: Job) -> bool:
     title = norm(job.title)
     # freehire guesses the level and often labels regular jobs as internships; trust it only for the few Cluj ones
-    trusted = job.source != "freehire" or CLUJ.search(norm(job.location)) or INTERN_TEXT.search(norm(job.description))
-    return bool(INTERN_FIRST.search(title) or not NOT_INTERN.search(title)) and bool(INTERN.search(title) or job.level == "internship" and trusted)
+    # the description comes last: reading 17,000 of them is what made the website slow to start
+    return bool(INTERN_FIRST.search(title) or not NOT_INTERN.search(title)) and bool(INTERN.search(title) or job.level == "internship" and (
+        job.source != "freehire" or CLUJ.search(norm(job.location)) or INTERN_TEXT.search(norm(job.description))))
 
 
 def not_cs(title: str) -> bool:

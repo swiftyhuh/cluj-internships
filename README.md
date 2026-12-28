@@ -36,6 +36,7 @@ On the website's Settings tab (it opens by itself the first time):
 - Where, which fields, which languages, which hours, paid or not. What doesn't fit moves to "Left out", with the reason.
 - Your skills: jobs you can apply to that ask for at least two of them come first. Start your note on a job with ★
   to give it a star.
+- Animations, on or off.
 - Companies you never want to see. These are the only jobs hidden without a trace.
 - Automatic scans: when the main one starts, and how many times a day to look for new jobs on freehire. They need systemd,
   and also run while the website is closed. Log: `journalctl --user -u internships-scan -u internships-quick`.

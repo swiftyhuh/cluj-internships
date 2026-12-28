@@ -22,6 +22,7 @@
   input, select, textarea { background:#0f1114; border:1px solid var(--edge); border-radius:9px; padding:8px 11px; }
   :is(input, select, textarea):hover { border-color:var(--soft); }
   :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  :disabled { opacity:.5; }
   ::placeholder { color:var(--soft); opacity:1; }
   .soft { color:var(--soft); }
   .alert { color:var(--alert); }
@@ -30,8 +31,8 @@
   nav { display:flex; gap:4px; }
   nav button { padding:7px 11px; border-radius:9px; color:var(--soft); font-weight:500; white-space:nowrap; }
   #finds button:first-child { padding-left:14px; }
-  nav button span { margin-left:7px; font-size:13px; font-variant-numeric:tabular-nums; }
-  nav button:hover { color:var(--ink); }
+  nav button span { margin-left:3px; font-size:13px; font-variant-numeric:tabular-nums; }
+  nav button:hover { color:var(--ink); } nav button:focus-visible { outline-offset:-2px; }
   nav svg { vertical-align:-3px; }
   nav button[aria-current] { color:var(--ink); font-weight:700; }
   #q { flex:0 1 270px; min-width:110px; background:var(--panel); border-color:transparent; border-radius:12px; padding:10px 14px; }
@@ -42,6 +43,7 @@
   /* What the list shows, as a sentence: its underlined words are the filters. */
   #say { padding:0 14px 6px; }
   #count { font-size:27px; margin:0 0 6px; } #count span { color:var(--accent); font-variant-numeric:tabular-nums; }
+  #say > div:first-child { display:flex; justify-content:space-between; align-items:baseline; } #add { padding:3px 0; color:var(--accent); font-size:14px; font-weight:500; }
   #say p { margin:0; font-size:16px; line-height:1.75; color:var(--soft); }
   #say [hidden] { display:none; }
   /* drawn inside the page, not by the system: only then can Backspace close an open box */
@@ -61,7 +63,7 @@
   .words button { padding:3px 0; border-bottom:2px solid transparent; color:var(--accent); font-size:14px; font-weight:500; }
   .words button:hover { color:#dcc2ff; }
   .words button[aria-pressed=true] { color:var(--ink); font-weight:600; border-color:var(--accent); }
-  .words :is(#more, .add), #tabkeys button { color:var(--soft); } :is(.words :is(#more, .add), #tabkeys button):hover { color:var(--ink); }
+  .words #more, #tabkeys button { color:var(--soft); } :is(.words #more, #tabkeys button):hover { color:var(--ink); }
   #tabkeys:empty { display:none; }
   #list { flex:1; overflow:auto; outline:none; padding-bottom:12px; mask:linear-gradient(#000 calc(100% - 28px), transparent); }
   /* the keys work on the open job: the outline goes there, not around the whole list */
@@ -89,7 +91,7 @@
   #panel { background:var(--panel); border-radius:18px; overflow:hidden; min-height:0; }
   main { height:100%; overflow:auto; padding:34px 44px 60px; }
   main:focus-visible { outline-offset:-2px; border-radius:18px; }
-  main > * { max-width:58ch; }
+  main > * { max-width:58ch; } main > .actions { max-width:none; }
   h1 { font-size:33px; font-weight:700; line-height:1.14; letter-spacing:-.02em; margin:0 0 7px; text-wrap:balance; overflow-wrap:anywhere; }
   #company { margin:0; font-size:17px; color:#aeb7c3; }
   dl { display:flex; flex-wrap:wrap; gap:16px 34px; margin:24px 0 0; }
@@ -132,7 +134,7 @@
   dialog input { color:var(--ink); font-size:15px; }
   .keys { display:flex; gap:10px; margin-top:8px; }
 
-  #setup { grid-column:1 / -1; overflow:auto; background:var(--panel); border-radius:18px; padding:30px 44px 0; }
+  #setup { grid-column:1 / -1; overflow:auto; background:var(--panel); border-radius:18px; padding:30px 44px 0; scroll-padding-bottom:90px; } #setup > form > p { max-width:62ch; }
   #setup[hidden], body.setup :is(#left, #panel) { display:none; }
   #setup form { display:grid; gap:22px; max-width:820px; } #setup h1, #setup p { margin:0; }
   #setup form > .keys { position:sticky; bottom:0; margin:0; padding:14px 0 20px; background:var(--panel); }
@@ -154,6 +156,7 @@
     body.reading #left { display:none; } body.reading #panel { display:block; } #back { display:block; }
   }
   @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+  .still * { transition:none !important; }  /* turned off in Settings */
 </style>
 </head>
 <body>
@@ -165,7 +168,7 @@
 <p id="trouble" class="alert"></p>
 <section id="left" aria-label="Internships">
   <div id="say">
-    <h1 id="count" role="status"></h1>
+    <div><h1 id="count" aria-live="polite"></h1><button id="add" hidden>Add one by hand</button></div>
     <p><span id="filters"></span> sorted by <select id="sort" aria-label="Sort by" title="Key B"></select></p>
     <div class="words"><span id="own" class="words" style="margin:0"></span><button id="more" title="Key F"></button></div>
     <div id="tabkeys" class="words"></div>
@@ -176,7 +179,7 @@
 <section id="panel"><main tabindex="-1"></main></section>
 <section id="setup" aria-label="Settings" hidden></section>
 <div id="ask" role="group" aria-labelledby="askq" tabindex="-1" hidden><p id="askq"></p><div class="keys"></div></div>
-<div id="toast" role="status" hidden><span></span><button>Undo<kbd>U</kbd></button></div>
+<div id="toast" role="status" hidden><span></span><button>Undo<kbd aria-hidden="true">U</kbd></button></div>
 <dialog id="naming" aria-labelledby="nameh"><form>
   <strong id="nameh"></strong>
   <label>Name, shown under the filters <input name="name" required maxlength="24"></label>
@@ -281,7 +284,7 @@ let cleared = localStorage.getItem("cleared") || "";
 const MATCH = "Uses your skills", PAGES = "Pages to check", PART = "Part-time", NO_HOURS = "Hours not stated", FULL = "Full-time", LANGUAGE = "Needs another language", NO_COUNTRY = "Country not stated, check first", MANY = "In several cities, check for Cluj",
       OLD = "Posted over a month ago", ELSEWHERE = "Only for people in other countries", NUDGE = "Time to follow up", SILENT = `No answer in ${GHOSTED} days, probably ghosted`, DELETED = "Latest deleted";
 // Headings of the "Left out" tab, by why a job is there.
-const LEFT = {"it's closed": "Closed", "it's not in Cluj or remote": "On-site in another city or country", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
+const LEFT = {"it's closed": "Closed", "it doesn't look like CS": "Doesn't look like computer science", "it's not in Cluj or remote": "On-site in another city or country", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
 const RULED = Object.fromEntries(RULES.map(([, text, heading]) => [text, heading]));  // removed by an answer of yours
 const SECTIONS = [MATCH, PART, NO_HOURS, FULL, PAGES, NO_COUNTRY, MANY, OLD, ...Object.values(RULED), ...Object.values(LEFT), LEFT_OTHER, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
 const lastWord = j => j.contact_on > j.applied_on ? j.contact_on : j.applied_on;  // applied, followed up or heard back
@@ -313,17 +316,17 @@ const SORTS = {
 let sort = SORTS[localStorage.getItem("sort")] ? localStorage.getItem("sort") : "best";
 // The filters, in the order the sentence says them: words before the box, the box when nothing is picked, its values, and if it always shows.
 const FILTERS = {
-  mode: ["Work mode", "working", "on-site or remote", {unknown: "in a way not stated"}],
+  mode: ["Work mode", "working", "on-site, hybrid or remote", {unknown: "in a way not stated"}],
   place: ["Location", "in", "any place", {"Not stated": "a place not stated", Anywhere: "a place marked Anywhere"}, true],
   time: ["Hours", "with", "any hours", {"part-time": "part-time hours", "full-time": "full-time hours", unknown: "hours not stated"}, true],
   areas: ["Area", "in", "any field", {}, true],
   tech: ["Technology", "using", "any technology"],
-  langs: ["Other language", "asking for", "any language"],
+  langs: ["Other language", "speaking", "any language"],
   sources: ["Site", "found on", "any site"],
   posted: ["Posted", "posted", "at any time", {1: "in the last 24 hours", 3: "in the last 3 days", 7: "in the last week", 30: "in the last month"}, true],
 };
 
-let jobs = [], view = 0, shown = [], current = null, undo = null, picked = {}, more = false, last = "";  // last: the own filter pressed last
+let jobs = [], view = 0, shown = [], current = null, undo = null, picked = {}, more = false, last = "", kept = [picked, {}], spot = {};  // last: the own filter pressed last; kept: the filters of the lists where you look for jobs, and of your own jobs; spot: the open job of each list
 
 const TRACKED = ["status", "notes", "applied_on", "contact_on", "edits", "deleted"];
 const snap = j => Object.fromEntries(TRACKED.map(k => [k, j[k]]));
@@ -333,10 +336,10 @@ const names = new Intl.DisplayNames(["en"], {type:"region"});
 const named = s => s.split(", ").map(c => /^[A-Z]{2}$/.test(c) ? names.of(c) : c).join(", ");  // DE -> Germany
 // Double-click to rewrite: only for jobs you saved or applied to. The original stays, and comes back if you clear the text.
 const canEdit = j => j.status === "saved" || ACTIVE.includes(j.status);
-const original = {title: j => j.title, company: j => j.company || "Company not stated", where: j => where(j), description: j => j.description};
+const original = {title: j => j.title, company: j => j.company || "Company not stated", where: j => where(j), description: j => j.description || ""};
 const texts = (j, k, v) => j.edits[k] || v || original[k]?.(j) || "";
 function fill(node, j, k, v) {
-  if (k === "description") node.replaceChildren(...(texts(j, k) ? highlight(j, texts(j, k)) : ["This site doesn't give the description. Open the posting to read it."]));
+  if (k === "description") node.replaceChildren(...(texts(j, k) ? highlight(j, texts(j, k)) : [j.description == null ? "" : "This site doesn't give the description. Open the posting to read it."]));
   else node.textContent = texts(j, k, v);
 }
 function field(tag, j, k, v) {
@@ -394,7 +397,7 @@ function passes(j) {
 // Also called before the jobs are here, with the counts of last time, so the page doesn't jump when they arrive.
 function drawTabs(counts) {
   const tabs = VIEWS.map(([name], i) => {
-    const b = el("button", {onclick: () => go(i), title: `Key ${i + 1}`}, name, el("span", {textContent: counts[i] ?? ""}));
+    const b = el("button", {onclick: () => go(i), title: `Key ${i + 1}`}, name, " ", el("span", {textContent: counts[i] ?? ""}));
     if (i === view) b.setAttribute("aria-current", "page");
     if (name === "Applications" && jobs.some(due)) { b.append(el("i")); b.title += `, ${jobs.filter(due).length} need action`; }
     return b;
@@ -433,7 +436,7 @@ function rowFor(j) {
   if (j.drawn === sort) return j.row;
   j.drawn = sort;
   j.row = el("div", {className: j.page ? "job page" : "job", id: "job-" + j.n, role: "option", onclick: () => { const other = j !== current; select(j, true); if (other) fadeIn(); }}, ...rowOf(j));
-  j.row.ariaLabel = [texts(j, "title"), texts(j, "company"), j.section].join(", ");  // Chrome gives rows out of view no name of their own
+  j.row.ariaLabel = [texts(j, "title"), texts(j, "company"), texts(j, "where"), j.asks.length && `asks for ${and(j.asks)}`, j.section].filter(Boolean).join(", ");  // Chrome gives rows out of view no name of their own
   return j.row;
 }
 // Made ahead while nothing else happens, so the first look at "Everything" is quick too.
@@ -460,7 +463,7 @@ function render() {
     list.push(rowFor(j));
   }
   if (!list.length) list.push(el("p", {className: "empty"}, inView.length ? "Nothing matches your search and filters. " : empty() || "Nothing here. The next scan may find some.",
-                                 inView.length ? el("button", {textContent: "Clear them", onclick: () => { picked = {}; $("#q").value = ""; renderFilters(); render(); toList(); }}) : null));
+                                 inView.length ? el("button", {textContent: "Clear them", onclick: () => { for (const k in picked) delete picked[k]; $("#q").value = ""; renderFilters(); render(); toList(); }}) : null));
   const from = byMouse && places();
   $("#list").replaceChildren(...list);
   select(shown.includes(current) ? current : shown[0] || null);
@@ -479,17 +482,18 @@ addEventListener("pointerdown", e => {
 addEventListener("click", e => e.detail > 0 && e.target.closest?.("#say option") && setTimeout(toList), true);
 addEventListener("click", e => byMouse = e.detail > 0 && !!e.target.closest(".actions, #ask, #toast"), true);
 addEventListener("keydown", () => byMouse = false, true);
-const still = matchMedia("(prefers-reduced-motion: reduce)");
+const noMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const still = () => noMotion.matches || settings.motion === false;
 // A clicked job's text rises into place (a fade alone was too quick to see); moving with the arrow keys stays instant.
 function fadeIn() {
-  if (!still.matches) for (const part of $("main").children) part.animate({opacity: [0, 1], transform: ["translateY(14px)", "none"]}, {duration: 300, easing: "cubic-bezier(.23, 1, .32, 1)"});
+  if (!still()) for (const part of $("main").children) part.animate({opacity: [0, 1], transform: ["translateY(14px)", "none"]}, {duration: 300, easing: "cubic-bezier(.23, 1, .32, 1)"});
 }
 
 // A new list slides in from its side, blurred and a little stretched along its path, and sharpens as it slows down.
 // Only transform, filter and opacity change, so the graphics card does it: redrawing the text in every frame was slow.
 // Scrolling never blurs: you read while you scroll.
 function slideIn(side) {  // side: 1 = from the right, -1 = from the left
-  if (!still.matches) for (const box of [$("#list"), $("main")]) {
+  if (!still()) for (const box of [$("#list"), $("main")]) {
     box.animate({transform: [`translateX(${side * 110}px) scaleX(1.08)`, "none"], filter: ["blur(7px)", "blur(0)"], opacity: [.2, 1]}, {duration: 320, easing: "cubic-bezier(.23, 1, .32, 1)"});
   }
 }
@@ -498,7 +502,7 @@ const nameOf = row => row.id || row.textContent;
 const places = () => new Map([...$("#list").children].map(row => [nameOf(row), row.getBoundingClientRect().top]));
 function glide(from) {
   byMouse = false;
-  if (still.matches) return;
+  if (still()) return;
   const {top, bottom} = $("#list").getBoundingClientRect();
   const moves = [...$("#list").children].map(row => [row, from.get(nameOf(row)), row.getBoundingClientRect().top])
     .filter(([, was, now]) => was != null && was !== now && now < bottom && now > top - 100 && Math.abs(was - now) < 300);
@@ -526,7 +530,7 @@ function renderFilters() {
     s.onchange = () => { s.value ? picked[k] = s.value : delete picked[k]; s.className = s.value ? "on" : ""; $("#filters select[aria-label=Location]").options[0].text = myPlaces(); render(); };
     return el("span", {hidden: !(always || more || picked[k])}, lead + " ", s, ", ");
   }));
-  $("#more").replaceChildren(more ? "Fewer filters" : "More filters", el("kbd", {textContent: "F"}));
+  $("#more").replaceChildren(more ? "Fewer filters" : "More filters", el("kbd", {ariaHidden: "true", textContent: "F"}));
   $("#more").ariaExpanded = more;
 }
 
@@ -552,15 +556,16 @@ function drawOwn() {
     const b = el("button", {title: i < 4 ? `Key ${(i + 7) % 10}` : "", onclick: () => pressOwn(t)}, t.name);
     b.setAttribute("aria-pressed", isOn(t));
     return b;
-  }), ...(["Saved", "Applications"].includes(VIEWS[view][0]) ? [Object.assign(button("Add one by hand", openAdd), {className: "add"})] : []));
-  const now = {...picked}, own = settings.tabs.find(t => t.name === last), some = Object.keys(now).length;
+  }));
+  $("#add").hidden = !["Saved", "Applications"].includes(VIEWS[view][0]);
+  const now = {...picked}, own = settings.tabs.find(t => t.name === last) || settings.tabs.find(isOn), some = Object.keys(now).length;
   const known = same(now, Object.assign({}, ...settings.tabs.filter(isOn).map(t => t.filters)));  // only own filters are on: nothing to save
-  const others = change => tabs => tabs.flatMap(t => t.name === last ? change(t) : [t]);
+  const others = change => tabs => tabs.flatMap(t => t.name === own.name ? change(t) : [t]);
   $("#tabkeys").replaceChildren(...[
     some && !known && button("Save these filters", () => nameTab("Save these filters", "", name => tabs => [...tabs, {name, filters: now}])),
-    ...(more && own ? [some && !same(now, own.filters) && button(`Change ${last} to these`, () => saveTabs(others(t => [{...t, filters: now}]), `${last} changed`)),
-      button(`Rename ${last}`, () => nameTab(`Rename ${last}`, last, name => others(t => [{...t, name}]))),
-      button(`Delete ${last}`, () => saveTabs(others(() => []), `Filter deleted: ${last}`))] : [])].filter(Boolean));
+    ...(more && own ? [some && !same(now, own.filters) && button(`Change ${own.name} to these`, () => saveTabs(others(t => [{...t, filters: now}]), `${own.name} changed`)),
+      button(`Rename ${own.name}`, () => nameTab(`Rename ${own.name}`, own.name, name => others(t => [{...t, name}]))),
+      button(`Delete ${own.name}`, () => saveTabs(others(() => []), `Filter deleted: ${own.name}`))] : [])].filter(Boolean));
 }
 // undoText: say so and allow taking it back. Without it the caller shows the error itself.
 // change: old list -> new list. It starts from what is stored: another window may have changed it.
@@ -613,18 +618,20 @@ function openSetup() {
     boxes("places", "Where", "", undefined, v => PLACES[v]),
     el("fieldset", {}, el("legend", {}, "Hours and pay"), choose("hours", HOURS_ASKED, "Hours"), el("label", {}, el("input", {type: "checkbox", name: "unpaid", checked: settings.unpaid}), " Show unpaid internships too")),
     boxes("skills", "Your skills", "  jobs that ask for two of them come first"),
-    el("details", {open: settings.asked}, el("summary", {}, "Fields, languages, companies to hide, automatic scans"),
+    el("details", {open: settings.asked}, el("summary", {}, "Fields, languages, companies to hide, automatic scans, animations"),
       boxes("areas", "Fields", "  none ticked = all"),
       boxes("langs", "Languages you speak", "  besides English and Romanian"),
       el("fieldset", {}, el("legend", {}, "Companies to hide", el("span", {className: "soft", textContent: "  one on each line; they are not shown anywhere"})), el("textarea", {name: "hidden", value: settings.hidden.join("\n"), rows: 3, ariaLabel: "Companies to hide"})),
       el("fieldset", {}, el("legend", {}, "Automatic scans", el("span", {className: "soft", textContent: "  also when this page is closed; a time missed while the computer was off is made up for later"})),
-        el("label", {}, auto, " Scan every day"), el("label", {}, "Main scan at ", at), el("label", {}, "Look for new jobs on freehire, the largest source, ", quick))),
+        el("label", {}, auto, " Scan every day"), el("label", {}, "Main scan at ", at), el("label", {}, "Look for new jobs on freehire, the largest source, ", quick)),
+      el("fieldset", {}, el("legend", {}, "Animations", el("span", {className: "soft", textContent: "  the slide and blur between lists, and small fades"})),
+        el("label", {}, el("input", {type: "checkbox", name: "motion", checked: settings.motion}), " Show animations"))),
     problem, el("div", {className: "keys"}, el("button", {}, "Save"), el("button", {type: "button", onclick: () => go(view, true)}, "Cancel")));
   form.addEventListener("invalid", () => form.querySelector("details").open = true, true);  // a wrong time must not hide in a closed part
   form.onsubmit = async e => {
     e.preventDefault();
     const data = new FormData(form);
-    const now = {...Object.fromEntries(["places", "areas", "langs", "skills"].map(k => [k, data.getAll(k)])), hours: data.get("hours"), unpaid: data.has("unpaid"),
+    const now = {...Object.fromEntries(["places", "areas", "langs", "skills"].map(k => [k, data.getAll(k)])), hours: data.get("hours"), unpaid: data.has("unpaid"), motion: data.has("motion"),
                  hidden: data.get("hidden").split("\n"), scan_at: auto.checked ? at.value : "", quick: +quick.value};
     try { await post("/api/settings", now); await load(); }
     catch (err) { problem.textContent = "Not saved: " + err.message; problem.hidden = false; return; }
@@ -657,13 +664,29 @@ function select(j, open) {
     drawFacts(j), ...drawAlerts(j), drawActions(j), drawTracking(j),
     Object.assign(field("div", j, "description"), {id: "text"})].filter(Boolean));
   $("main").scrollTop = 0;
+  if (j.description == null) readText(j);
+}
+// The texts weigh more than everything else together, so most of them come only when their job is opened.
+async function readText(j) {
+  let text;
+  try { ({text} = await (await fetch("/api/text?key=" + encodeURIComponent(j.key))).json()); } catch { text = null; }
+  if (text != null) j.description = clean(text);
+  if (current !== j) return;
+  if (text == null) return $("#text").textContent = "The text didn't load. Is the site still running?";
+  $("main dl").replaceChildren(...drawFacts(j).childNodes);  // hours, pay and length are read from it
+  fill($("#text"), j, "description");
+}
+function clean(text) {
+  text = text.replace(/•\s*\n\s*/g, "• ");  // some sites put the bullet on its own line
+  // one solid block of text: give it a paragraph every three sentences
+  return text.includes("\n") ? text : text.replace(/(?:[^.!?]+[.!?]+\s+){3}/g, "$&\n\n");
 }
 
 // The parts of an open job, from top to bottom.
 const ago = d => days(d) === 0 ? "today" : days(d) === 1 ? "yesterday" : days(d) + " days ago";
 const awaiting = j => WAITING.includes(j.status) && lastWord(j);
 function drawFacts(j) {
-  const says = r => j.description.match(new RegExp(r, "i"))?.[0].replace(/\s+/g, " ");  // what the text itself states
+  const says = r => (j.description || "").match(new RegExp(r, "i"))?.[0].replace(/\s+/g, " ");  // what the text itself states
   const facts = [["Where", where(j) || (canEdit(j) && "Not stated")], ["Hours", says(HOURS) || (j.time !== "unknown" ? upper(j.time) : canEdit(j) && "Not stated")], ["Pay", payOf(j)], ["Length", says(LENGTH)],
                  ["Posted", j.posted && upper(ago(j.posted))], ["Apply by", soon(j.deadline) && deadline(j.deadline)], ["Skills", j.tech.slice(0, 5).join(", ")], ["Found on", j.sources.filter(s => s !== "manual").map(upper).join(", ")]];
   return el("dl", {}, ...facts.filter(([k, v]) => v || j.edits[k.toLowerCase()]).map(([k, v]) => el("div", {}, el("dt", {textContent: k}),
@@ -679,7 +702,7 @@ function drawAlerts(j) {
   return paragraphs;
 }
 function drawActions(j) {
-  const link = el("a", {target: "_blank", rel: "noopener noreferrer"}, "Open posting", el("kbd", {textContent: "O"}));
+  const link = el("a", {target: "_blank", rel: "noopener noreferrer"}, "Open posting", el("kbd", {ariaHidden: "true", textContent: "O"}));
   if (/^https?:/.test(j.url)) link.href = j.url;
   link.onclick = () => opened = {j, at: Date.now()};
   link.onauxclick = e => { if (e.button === 1) link.onclick(); };  // middle click opens it too
@@ -712,7 +735,7 @@ const PAY = `(?<!(?:budget|voucher|allowance|ticket|bonus|tichete)[^.\\n]{0,40})
 const NAMED_PAY = `(?:\\b(?:salary|pay|stipend|compensation|wage)\\b|\\bsalari|\\bremunera)[^.\\n$€£₹\\d]{0,40}?(${SPAN}(?:${PER})?)|(${SPAN}) (?:stipend|salary)\\b`;
 const PAID = "(?<!\\b(?:not|no|non|without)\\W(?:an? )?)\\b(?:paid (?:[\\w-]+ ){0,3}(?:intern(?:ship)?|position|role|trainee(?:ship)?|program(?:me)?)\\b|internship is paid|stipend\\b|(?:competitive|attractive) (?:\\w+ ){0,2}(?:salary|compensation|pay)\\b|(?:stagiu|internship|practică) (?:plătit|remunerat)|salariu)";
 function payOf(j) {
-  const find = r => j.description.match(new RegExp(r, "i")), named = find(NAMED_PAY);
+  const find = r => (j.description || "").match(new RegExp(r, "i")), named = find(NAMED_PAY);
   const amount = named?.[1] || named?.[2] || find(PAY)?.[0];
   if (amount) return amount.replace(/\s+/g, " ").replace(/[.,]+$/, "");
   return j.left_out === "it's unpaid" ? "Unpaid" : find(PAID) ? "Paid, amount not stated" : "Not stated";
@@ -770,6 +793,7 @@ function clearTrash() {
   undo = {cleared};
   localStorage.setItem("cleared", cleared = stamp());
   render();
+  toList();
   toast(`Trash cleared: ${n} job${n === 1 ? "" : "s"}`, true);
 }
 const followUp = () => apply({contact_on: date()}, "Followed up");
@@ -780,12 +804,13 @@ function apply(change, what, stay) {
   store(j, change);
   if (next && (!VIEWS[view][1](j) || (!stay && j.section !== was))) current = next;
   render();
+  toList();  // the pressed button is gone
   toast(`${what}: ${texts(j, "title")}`, true);
 }
 
 // You opened a posting and came back: ask what you did, so the list never goes out of date.
 let opened = null, asking = null;
-const keyButton = (text, key, onclick) => el("button", {onclick}, text, el("kbd", {textContent: key}));
+const keyButton = (text, key, onclick) => el("button", {onclick}, text, el("kbd", {ariaHidden: "true", textContent: key}));
 function closeAsk() { if (asking) toList(); asking = null; $("#ask").hidden = true; }
 async function comeBack() {
   if (document.hidden) return Date.now() - visit.last < 4 * HOUR && localStorage.setItem("visit", JSON.stringify(visit));
@@ -816,18 +841,22 @@ function takeBack() {
   } else localStorage.setItem("cleared", cleared = undo.cleared);
   undo = null;
   render();
+  toList();
   $("#toast").hidden = true;
 }
 function go(i, atOnce) {
   const side = Math.sign(i - view);
   closeSetup();
+  spot[view] = current;
   view = i;
-  current = null;
+  picked = kept[+["Saved", "Applications", "Deleted"].includes(VIEWS[i][0])];
+  current = spot[i];
   location.hash = i + 1;
   document.body.classList.remove("reading");
   renderFilters();
   render();
   $("#list").scrollTop = 0;
+  current?.row.scrollIntoView({block: "nearest"});
   $("#list").focus({preventScroll: true});
   if (side && !atOnce) slideIn(side);
 }
@@ -845,7 +874,18 @@ function openAdd() { form.reset(); problem.hidden = true; dialog.showModal(); }
 form.querySelector("[value=cancel]").onclick = () => dialog.close();
 form.onsubmit = async e => {
   e.preventDefault();
-  try { await post("/api/add", Object.fromEntries(new FormData(form))); dialog.close(); await load(); go(tab("Saved")); }
+  const known = new Set(jobs.map(j => j.key)), d = Object.fromEntries(new FormData(form));
+  try {
+    await post("/api/add", d);
+    dialog.close();
+    await load();
+    picked = kept[1] = {};
+    $("#q").value = "";
+    const added = jobs.find(j => !known.has(j.key)) || jobs.find(j => j.status === "saved" && j.title === d.title.trim() && j.company === d.company.trim());  // or one we had
+    go(tab("Saved"));
+    if (shown.includes(added)) select(added);  // the next key is about this one
+    toast(`Added: ${d.title}`);
+  }
   catch (err) { problem.textContent = "Not added: " + err.message; problem.hidden = false; }
 };
 
@@ -859,7 +899,8 @@ $("#sort").onchange = e => {
   $("#list").focus({preventScroll: true});  // so the arrow keys move through jobs again
 };
 $("#toast button").onclick = takeBack;
-const toList = () => $("#list").focus({preventScroll: true});
+$("#add").onclick = openAdd;
+const toList = () => $(document.body.classList.contains("reading") && innerWidth <= 1080 ? "main" : "#list").focus({preventScroll: true});  // in half a window the open job covers the list
 // Enter and Escape: into the job's text (where Space and Page Down scroll) and back. In a half-screen window only one of the two is in view.
 function openJob() {
   if (!current) return;
@@ -941,6 +982,7 @@ async function load() {
   visit.loaded = loading;
   ({settings, choices} = data);
   localStorage.setItem("settings", JSON.stringify(settings));
+  document.documentElement.classList.toggle("still", settings.motion === false);
   keepVisit();
   jobs = data.jobs.map((j, n) => {
     j = {status: "", notes: "", applied_on: "", contact_on: "", edits: {}, deleted: "", ...j, n, place: named(j.place), region: named(j.region)};
@@ -949,15 +991,13 @@ async function load() {
     if (page) { j.page = page.startsWith("new text") ? `internship page, ${page}` : "has an internship page, check if it's open"; j.title = j.company || "Company not stated"; }
     j.langs = j.langs.filter(l => !settings.langs.includes(l));
     j.title = j.title.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, "");
-    j.description = j.description.replace(/•\s*\n\s*/g, "• ");  // some sites put the bullet on its own line
-    // one solid block of text: give it a paragraph every three sentences
-    if (!j.description.includes("\n")) j.description = j.description.replace(/(?:[^.!?]+[.!?]+\s+){3}/g, "$&\n\n");
+    if (j.description != null) j.description = clean(j.description);
     tidy(j);
     return j;
   });
   const added = jobs.filter(j => j.scan_note), missed = added.filter(j => j.scan_note !== data.had).length;
   $("footer").replaceChildren(...(added.length ? [el("p", {textContent: `Added by hand: ${added.length}, missed by our scan: ${missed}`})] : []), el("p", {textContent: data.scanned ? "Last scan " + new Date(data.scanned).toLocaleString("en-GB", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}) : "No scan yet"}),
-                              el("button", {onclick: openHelp}, "Keys", el("kbd", {textContent: "?"})));
+                              el("button", {onclick: openHelp}, "Keys", el("kbd", {ariaHidden: "true", textContent: "?"})));
   $("#trouble").textContent = data.warnings.join(", ");
 }
 const start = () => jobs.some(VIEWS[0][1]) ? 0 : 1;  // New, or For me when there's nothing new

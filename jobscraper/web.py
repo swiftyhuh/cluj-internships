@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
+from urllib.parse import unquote
 
 from . import config, db, schedule, settings
 from .classify import HIDDEN, UNPAID, describe, drop_reason, hidden, norm, worth_a_look
@@ -16,6 +17,7 @@ from .model import Job
 
 PAGE = Path(__file__).with_name("web.html")
 FONTS = {f"/fonts/{f.name}": f for f in PAGE.with_name("fonts").glob("*.woff2")}
+TEXT = "/api/text?key="
 PORT = 8766
 HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 STATUSES = {"", "saved", "applied", "screen", "interview", "offer", "rejected", "ghosted", "dropped"}
@@ -90,6 +92,25 @@ def all_rows(con: sqlite3.Connection) -> list[dict]:
     tracked = [{**describe(job), "key": job.key, "first_seen": seen, "description": job.description, **t, "tracked": True,
                 "closed": job.source != "manual" and job.key not in still_open} for job, seen, t in db.tracked_jobs(con)]
     return build_rows(rows, tracked)
+
+
+_texts: dict[str, str] = {}
+
+
+def light_rows(con: sqlite3.Connection) -> list[dict]:
+    """all_rows without the jobs' texts, 80% of the weight: the page asks for one when its job is opened (job_text).
+    Only jobs open to the user keep theirs, because the page looks in it for reasons they can't apply (canApply)."""
+    global _texts
+    rows = all_rows(con)
+    _texts = {r["key"]: r["description"] for r in rows}
+    return [r if r["eligible"] == "yes" and r.get("left_out", UNPAID) == UNPAID else {k: v for k, v in r.items() if k != "description"}
+            for r in rows]
+
+
+def job_text(con: sqlite3.Connection, key: str) -> str | None:
+    if key not in _texts:  # the website was restarted while the page stayed open
+        light_rows(con)
+    return _texts.get(key)
 
 
 def key_for(url: str) -> tuple[str, str]:
@@ -187,14 +208,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, PAGE.read_bytes(), "text/html")
         if self.path in FONTS:
             return self.reply(200, FONTS[self.path].read_bytes(), "font/woff2")
-        if self.path not in ("/api/jobs", "/api/settings"):
+        key = unquote(self.path.removeprefix(TEXT)) if self.path.startswith(TEXT) else None
+        if key is None and self.path not in ("/api/jobs", "/api/settings"):
             return self.reply(404, b"{}")
         con = db.connect(str(config.DB_PATH))
         try:
-            data = settings.load(con) if self.path == "/api/settings" else {"jobs": all_rows(con), **db.scan_info(con), "had": HAD, "settings": settings.load(con), "choices": settings.CHOICES}
+            data = {"text": job_text(con, key)} if key is not None else settings.load(con) if self.path == "/api/settings" else {"jobs": light_rows(con), **db.scan_info(con), "had": HAD, "settings": settings.load(con), "choices": settings.CHOICES}
         finally:
             con.close()
-        self.reply(200, json.dumps(data, ensure_ascii=False).encode())
+        self.reply(200 if data.get("text", "") is not None else 404, json.dumps(data, ensure_ascii=False).encode())
 
     def do_POST(self) -> None:
         # Another website open in the browser can't send JSON here without asking first, and we never say yes.
