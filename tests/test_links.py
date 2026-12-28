@@ -27,7 +27,7 @@ class Links(unittest.TestCase):
         con, browser = db.connect(":memory:"), mock.Mock()
         self.addCleanup(con.close)
         with mock.patch.object(links.requests, "get", return_value=answer) as get:
-            links.check(con, browser, [{"key": "f:1", "url": "https://freehire.me/go/1", "title": "a", "company": "b"}])
+            links.check(con, browser, [{"key": "f:1", "url": "https://freehire.me/go/1", "title": "a", "company": "b", "location": "Cluj-Napoca", "mode": ""}])
         self.assertEqual([c.args[0] for c in get.call_args_list], ["https://freehire.me/go/1"])
         browser.html.assert_not_called()
         self.assertEqual(db.closed_links(con), set())  # can't tell = stays in the lists
@@ -35,7 +35,7 @@ class Links(unittest.TestCase):
     def test_linkedin_copy_goes_when_the_companys_own_page_is_closed(self):
         con = db.connect(":memory:")
         self.addCleanup(con.close)
-        rows = [{"key": k, "url": u, "title": t, "company": c} for k, u, t, c in [
+        rows = [{"key": k, "url": u, "title": t, "company": c, "location": "Cluj-Napoca", "mode": ""} for k, u, t, c in [
             ("f:1", "https://ibm.example/1", "Data Intern", "IBM"), ("li:1", "https://www.linkedin.com/jobs/view/1", "Data Intern", "IBM Romania"),
             ("f:2", "https://b.example/2", "Web Intern", "B"), ("f:3", "https://b.example/3", "Web Intern", "B"),
             ("li:2", "https://www.linkedin.com/jobs/view/2", "Web Intern", "B")]]
@@ -47,17 +47,17 @@ class Links(unittest.TestCase):
     def test_copy_goes_when_freehire_says_the_company_closed_it(self):
         con = db.connect(":memory:")
         self.addCleanup(con.close)
-        for i, title in enumerate(("Planning Student", "Case Intern", "Again Intern", "Listed Intern")):
-            db.upsert(con, Job("freehire", str(i), "u", title, "Bosch Group"), "2026-12-19")
-        rows = [{"key": f"hipo:{i}", "url": "https://x.y", "title": t, "company": "Bosch Romania", "first_seen": seen} for i, (t, seen) in enumerate(
+        for i, (title, city) in enumerate((("Planning Student", "Cluj-Napoca, CJ, ro"), ("Case Intern", "Cluj"), ("Again Intern", "Romania"),
+                                           ("Listed Intern", "Cluj-Napoca"), ("Listed Intern", "Cluj-Napoca"), ("Other City Intern", "Tampere"))):
+            db.upsert(con, Job("freehire", str(i), "u", title, "Bosch Group", city), "2026-12-19")
+        rows = [{"key": f"hipo:{i}", "url": "https://x.y", "title": t, "company": "Bosch Romania", "location": "Cluj Napoca", "mode": "unknown", "first_seen": seen} for i, (t, seen) in enumerate(
             [("Planning Student", "2026-12-19T21:00:00"), ("Case Intern", "2026-12-19T21:00:00"), ("Again Intern", "2026-12-25T10:00:00"),
-             ("Listed Intern", "2026-12-19T21:00:00"), ("Unknown Intern", "2026-12-19T21:00:00")])]
-        rows.append({**rows[3], "key": "freehire:3"})
-        at = {"0": "2026-12-20T12:02:20Z", "1": None, "2": "2026-12-20T12:02:20Z", "3": "2026-12-20T12:02:20Z"}
+             ("Listed Intern", "2026-12-19T21:00:00"), ("Unknown Intern", "2026-12-19T21:00:00"), ("Other City Intern", "2026-12-19T21:00:00")])]
+        at = {"0": "2026-12-20T12:02:20Z", "1": None, "2": "2026-12-20T12:02:20Z", "3": "2026-12-20T12:02:20Z", "4": None, "5": "2026-12-20T12:02:20Z"}
         with mock.patch.object(links, "get_json", lambda url, **_: {"data": {"closed_at": at[url[-1]]}}), \
                 mock.patch.object(links, "closed", lambda url: (False, url)):
             links.check(con, mock.Mock(), rows)
-        self.assertEqual(db.closed_links(con), {"hipo:0"})  # 1 is open, 2 was posted again later, 3 is still on freehire
+        self.assertEqual(db.closed_links(con), {"hipo:0"})  # 1 is open, 2 was posted again later, 3 has a second copy that is open, 5 closed in another city
 
 
 if __name__ == "__main__":

@@ -3,13 +3,13 @@ import json
 import re
 import sqlite3
 
-from .classify import LANGS, TECH, TITLE_AREAS, norm
+from .classify import LANGS, TECH, TITLE_AREAS, words
 
 CHOICES = {
     "places": ["on-site", "hybrid", "remote", "anywhere"],  # the first three are in Cluj; anywhere = remote and open to Romania
     "areas": list(TITLE_AREAS),   # none picked = all
     "langs": list(LANGS),         # besides English and Romanian
-    "skills": list(TECH),         # jobs that ask for two of them get a green bookmark
+    "skills": list(TECH),         # jobs you can take that ask for two of them get a green bookmark
     "hours": ["", "part-time", "full-time"],
     "unpaid": [False, True],
     "quick": [1, 2, 4, 8],        # freehire scans a day, the main one included; it needs about 2 hours to see a new job itself
@@ -25,9 +25,13 @@ FILTERS = {"areas", "tech", "time", "mode", "place", "langs", "sources", "posted
 FIXED_TABS = {"new", "for me", "everything", "saved", "applications", "left out", "deleted", "settings", "add"}
 
 
-def load(con: sqlite3.Connection) -> dict:
+def _stored(con: sqlite3.Connection) -> dict:
     row = con.execute("SELECT data FROM settings").fetchone()
-    stored = json.loads(row[0]) if row else {}
+    return json.loads(row[0]) if row else {}
+
+
+def load(con: sqlite3.Connection) -> dict:
+    stored = _stored(con)
     return {**DEFAULTS, **stored, "asked": "places" in stored}  # asked: the user has answered at least once
 
 
@@ -41,12 +45,12 @@ def check(changes: dict) -> dict:
             if key == "places" and not value:
                 raise ValueError("pick at least one place")
         elif key in CHOICES:
-            if not any(value is c or type(value) is type(c) and value == c for c in CHOICES[key]):
+            if not any(type(value) is type(c) and value == c for c in CHOICES[key]):  # in Python, True == 1
                 raise ValueError(f"bad {key}")
         elif key == "hidden":
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise ValueError("bad companies")
-            value = [n for v in value if (n := norm(v))]
+            value = [n for v in value if (n := words(v))]
         elif key == "scan_at":
             if not isinstance(value, str) or not re.fullmatch(r"(([01]\d|2[0-3]):[0-5]\d)?", value):
                 raise ValueError("bad time")
@@ -76,6 +80,5 @@ def _tabs(tabs) -> list[dict]:
 
 
 def store(con: sqlite3.Connection, changes: dict) -> None:
-    now = {k: v for k, v in load(con).items() if k != "asked"} if con.execute("SELECT 1 FROM settings").fetchone() else {}
-    con.execute("INSERT OR REPLACE INTO settings (id, data) VALUES (1, ?)", (json.dumps({**now, **changes}, ensure_ascii=False),))
+    con.execute("INSERT OR REPLACE INTO settings (id, data) VALUES (1, ?)", (json.dumps({**_stored(con), **changes}, ensure_ascii=False),))
     con.commit()

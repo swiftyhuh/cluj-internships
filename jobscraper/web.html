@@ -213,23 +213,27 @@ function newVisit() {
 }
 
 let settings = JSON.parse(localStorage.getItem("settings")) || {tabs: []}, choices = {};  // of last time, until load() brings them
-// The places a job counts for. Not saying on-site, hybrid or remote never removes it.
-const spots = j => [...(j.place === "Cluj-Napoca" || j.no_city || j.many_cities || j.place === "Not stated" && j.mode === "unknown" ? j.mode === "unknown" ? ["on-site", "hybrid", "remote"] : [j.mode] : []),
-                    ...(j.mode === "remote" ? ["anywhere"] : [])];
+// The places a job counts for. Not saying where, or on-site, hybrid or remote, never removes it.
+function spots(j) {
+  const maybeCluj = j.place === "Cluj-Napoca" || j.no_city || j.many_cities || (j.place === "Not stated" && j.mode !== "remote");
+  const modes = j.mode === "unknown" ? ["on-site", "hybrid", "remote"] : [j.mode];
+  return [...(maybeCluj ? modes : []), ...(j.mode === "remote" ? ["anywhere"] : [])];
+}
+const values = (j, k) => k === "time" && j.time === "full/part-time" ? ["part-time", "full-time"] : [].concat(j[k]);
+const GENERAL = "Software (general)";  // the title only says software, not which field
 // Your answers on the Settings tab: a job must pass all of them to be "For me". What a job doesn't state never removes it.
 // Each: the test, why a job that fails it is left out, and its heading in the Left out tab.
 const UNPAID = "it's unpaid", RULES = [
   [j => settings.unpaid || j.left_out !== UNPAID, UNPAID, "Unpaid"],
   [j => spots(j).some(p => settings.places.includes(p)), "it's not in a place you picked", "Not in a place you picked"],
-  [j => !settings.areas.length || !j.areas.length || j.areas.some(a => settings.areas.includes(a)), "it's not in a field you picked", "Not in a field you picked"],
+  [j => !settings.areas.length || j.areas.every(a => a === GENERAL) || j.areas.some(a => settings.areas.includes(a)), "it's not in a field you picked", "Not in a field you picked"],
   [j => !j.langs.length, "it asks for a language you don't speak", "Needs another language"],
-  [j => !settings.hours || j.time === "unknown" || j.time.includes(settings.hours.slice(0, 4)), "it doesn't have the hours you picked", "Not the hours you picked"],
+  [j => !settings.hours || j.time === "unknown" || values(j, "time").includes(settings.hours), "it doesn't have the hours you picked", "Not the hours you picked"],
 ];
 // Why nobody here would want it, whatever the answers. The scan checks for pay before the field and the place.
 const never = j => j.left_out !== UNPAID ? j.left_out || "" : !j.areas.length ? "it doesn't look like CS" : !spots(j).length ? "it's not in Cluj or remote" : "";
 const why = j => never(j) || RULES.find(([ok]) => !ok(j))?.[1] || "";
 const mine = j => !j.status && j.eligible !== "restricted" && !why(j);
-const values = (j, k) => k === "time" && j.time === "full/part-time" ? ["part-time", "full-time"] : [].concat(j[k]);
 const fits = (j, filters) => Object.entries(filters).every(([k, v]) => k === "posted" ? j.posted && days(j.posted) <= +v : values(j, k).includes(v));
 let VIEWS;  // name, test, and for your own tabs the saved filters
 function buildViews() {
@@ -252,8 +256,9 @@ const ABROAD = new RegExp(String.raw`\b(?:enrolled|studying|must (?:be )?(?:resi
   + String.raw`|american|british|canadian|indian|german|french|spanish|italian|polish|portuguese|ukrainian|swiss|austrian|irish|dutch)|(?:in|of) the us)\b(?![^.;•\n]{0,80}(?:romania|europe|\beu\b|anywhere))`, "i");
 // You can apply: in Cluj, or remote and open to Romania, and nothing in the text rules you out.
 const canApply = j => mine(j) && j.eligible === "yes" && !j.many_cities && !NOT_ME.test(j.description) && !ABROAD.test(j.description);
+// A star in your own notes marks a job you found worth applying to.
+const pick = j => mine(j) && j.notes.startsWith("★");
 // Best match: you can apply, and it asks for at least two of your skills (Settings).
-const pick = j => mine(j) && j.notes.startsWith("★");  // researched and worth applying: the note says why
 function match(j) {
   const skills = settings.skills.filter(s => j.tech.includes(s));
   return canApply(j) && skills.length > 1 ? skills : [];
@@ -265,7 +270,7 @@ buildViews();
 const PART = "Part-time", NO_HOURS = "Hours not stated", FULL = "Full-time", LANGUAGE = "Needs another language", NO_COUNTRY = "Country not stated, check first", MANY = "In several cities, check for Cluj",
       OLD = "Posted over a month ago", ELSEWHERE = "Only for people in other countries", NUDGE = "Time to follow up", SILENT = `No answer in ${GHOSTED} days, probably ghosted`, DELETED = "Latest deleted";
 // Headings of the "Left out" tab, by why a job is there.
-const LEFT = {"it's not in Cluj or remote": "On-site in another city or country", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
+const LEFT = {"it's closed": "Closed", "it's not in Cluj or remote": "On-site in another city or country", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
 const RULED = Object.fromEntries(RULES.map(([, text, heading]) => [text, heading]));  // removed by an answer of yours
 const SECTIONS = [PART, NO_HOURS, FULL, NO_COUNTRY, MANY, OLD, ...Object.values(RULED), ...Object.values(LEFT), LEFT_OTHER, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
 const lastWord = j => j.contact_on > j.applied_on ? j.contact_on : j.applied_on;  // applied, followed up or heard back
@@ -298,7 +303,7 @@ const FILTERS = {
   posted:["Posted", {1:"Last 24 hours", 3:"Last 3 days", 7:"Last week", 30:"Last month"}],
 };
 
-let jobs = [], view = 0, shown = [], current = null, undo = null, picked = {}, shared = picked;
+let jobs = [], view = 0, shown = [], current = null, undo = null, picked = {}, fixedTabFilters = picked;
 
 const TRACKED = ["status", "notes", "applied_on", "contact_on", "edits", "deleted"];
 const snap = j => Object.fromEntries(TRACKED.map(k => [k, j[k]]));
@@ -507,17 +512,19 @@ function drawTabKeys() {
     own && el("button", {onclick: () => nameTab("Rename this tab", VIEWS[view][0], name => others(t => [{...t, name}]))}, "Rename tab"),
     own && el("button", {onclick: () => saveTabs(others(() => []), "For me", `Tab deleted: ${VIEWS[view][0]}`)}, "Delete tab")].filter(Boolean));
 }
-async function saveTabs(tabs, show, text) {
+// undoText: say so and allow taking it back. Without it the caller shows the error itself.
+async function saveTabs(tabs, show, undoText) {
   const before = settings.tabs;
   try { await post("/api/settings", {tabs}); }
-  catch (e) { if (!text) throw e; return toast(`Not saved: ${e.message}`); }
+  catch (e) { if (!undoText) throw e; return toast(`Not saved: ${e.message}`); }
   settings.tabs = tabs;
   localStorage.setItem("settings", JSON.stringify(settings));
-  picked = VIEWS[view][2] ? shared : {};  // the filters now belong to the tab, not to the fixed ones
+  picked = VIEWS[view][2] ? fixedTabFilters : {};  // the filters now belong to the tab, not to the fixed ones
   buildViews();
-  view = tab("For me");
+  view = tab("For me");  // the old number may now be another tab
   go(tab(show), true);
-  if (text) { undo = {tabs: before}; toast(text, true); }
+  undo = undoText ? {tabs: before} : null;  // an older undo would bring back the old list, without this tab
+  if (undoText) toast(undoText, true);
 }
 function nameTab(title, name, tabs) {
   const box = $("#naming"), form = box.querySelector("form"), problem = box.querySelector("[role=alert]");
@@ -534,7 +541,7 @@ function nameTab(title, name, tabs) {
   box.showModal();
 }
 
-// The Settings tab. Its looks are for later: plain boxes for now.
+// The Settings tab.
 const PLACES = {"on-site": "Cluj, on-site", hybrid: "Cluj, hybrid", remote: "Cluj, remote", anywhere: "Remote, from anywhere open to people in Romania"};
 const HOURS_ASKED = {"": "Part-time and full-time", "part-time": "Part-time only", "full-time": "Full-time only"};
 const TIMES = {1: "once, with the main scan", 2: "2 times", 4: "4 times", 8: "8 times"};
@@ -543,19 +550,19 @@ function openSetup() {
   closeAsk();
   const boxes = (name, legend, hint, all = choices[name], label = v => v) => el("fieldset", {}, el("legend", {}, legend, el("span", {className: "soft", textContent: hint})),
     ...all.map(v => el("label", {}, el("input", {type: "checkbox", name, value: v, checked: settings[name].includes(v)}), " " + label(v))));
-  const pick = (name, texts) => el("select", {name}, ...choices[name].map(v => new Option(texts[v], v, false, v === settings[name])));
+  const choose = (name, texts) => el("select", {name}, ...choices[name].map(v => new Option(texts[v], v, false, v === settings[name])));
   const auto = el("input", {type: "checkbox", checked: !!settings.scan_at});
-  const at = el("input", {type: "time", name: "scan_at", value: settings.scan_at || "13:00", required: true}), quick = pick("quick", TIMES);
+  const at = el("input", {type: "time", name: "scan_at", value: settings.scan_at || "13:00", required: true}), quick = choose("quick", TIMES);
   (auto.onchange = () => at.disabled = quick.disabled = !auto.checked)();
   const problem = el("p", {className: "alert", role: "alert", hidden: true});
   const form = el("form", {},
-    el("h1", {}, "Settings"), el("p", {className: "soft", textContent: settings.asked ? "What the lists show, and when to scan." : "What are you looking for? You can change this at any time. Whatever your answers remove stays in the Left out tab, with the reason."}),
+    el("h1", {}, "Settings"), el("p", {className: "soft", textContent: settings.asked ? "What the lists show, and when to scan." : "What are you looking for? You can change this at any time. Jobs your answers remove stay in the Left out tab, with the reason."}),
     boxes("places", "Where", "", undefined, v => PLACES[v]),
     boxes("areas", "Fields", "  none ticked = all"),
     boxes("langs", "Languages you speak", "  besides English and Romanian"),
-    el("fieldset", {}, el("legend", {}, "Hours and pay"), pick("hours", HOURS_ASKED), el("label", {}, el("input", {type: "checkbox", name: "unpaid", checked: settings.unpaid}), " Show unpaid internships too")),
+    el("fieldset", {}, el("legend", {}, "Hours and pay"), choose("hours", HOURS_ASKED), el("label", {}, el("input", {type: "checkbox", name: "unpaid", checked: settings.unpaid}), " Show unpaid internships too")),
     boxes("skills", "Your skills", "  a job that asks for two of them gets a green bookmark"),
-    el("fieldset", {}, el("legend", {}, "Companies to hide", el("span", {className: "soft", textContent: "  with commas between them"})), el("input", {name: "hidden", value: settings.hidden.join(", "), size: 50, ariaLabel: "Companies to hide"})),
+    el("fieldset", {}, el("legend", {}, "Companies to hide", el("span", {className: "soft", textContent: "  one on each line; they are not shown anywhere"})), el("textarea", {name: "hidden", value: settings.hidden.join("\n"), cols: 50, ariaLabel: "Companies to hide"})),
     el("fieldset", {}, el("legend", {}, "Automatic scans", el("span", {className: "soft", textContent: "  also when this page is closed; a time missed while the computer was off is made up for later"})),
       el("label", {}, auto, " Scan every day"), el("label", {}, "Main scan at ", at), el("label", {}, "Read freehire ", quick, " a day")),
     problem, el("div", {className: "keys"}, el("button", {}, "Save"), el("button", {type: "button", onclick: () => go(view, true)}, "Cancel")));
@@ -563,7 +570,7 @@ function openSetup() {
     e.preventDefault();
     const data = new FormData(form);
     const now = {...Object.fromEntries(["places", "areas", "langs", "skills"].map(k => [k, data.getAll(k)])), hours: data.get("hours"), unpaid: data.has("unpaid"),
-                 hidden: data.get("hidden").split(","), scan_at: auto.checked ? at.value : "", quick: +quick.value};
+                 hidden: data.get("hidden").split("\n"), scan_at: auto.checked ? at.value : "", quick: +quick.value};
     try { await post("/api/settings", now); await load(); }
     catch (err) { problem.textContent = "Not saved: " + err.message; problem.hidden = false; return; }
     go(tab("For me"), true);
@@ -608,7 +615,7 @@ function drawFacts(j) {
 }
 function drawAlerts(j) {
   const alerts = [j.scan_note, !j.status && j.eligible !== "restricted" && why(j) && `Not in your lists because ${why(j)}. Save it if that's wrong.`,
-                  j.no_city && "Somewhere in Romania: the city isn't stated.", j.many_cities && "Posted in several cities, but only one is shown here. Check if Cluj is another.", j.closed && "No longer listed on the site where it was found.", j.langs.length && `Asks for ${j.langs.join(" and ")}.`,
+                  j.no_city && "Somewhere in Romania: the city isn't stated.", j.many_cities && "Posted more than once, maybe in several cities, and only one is shown here. Check if Cluj is another.", j.closed && "No longer listed on the site where it was found.", j.langs.length && `Asks for ${j.langs.join(" and ")}.`,
                   j.eligible === "restricted" && `Only for people in ${j.region || j.place}.`, !j.tracked && j.eligible === "unclear" && (j.place === "Not stated" ? "Doesn't say which countries can apply." : `Labelled ${j.region || j.place}, but the text says anyone can apply. Check first.`)];
   const paragraphs = alerts.filter(Boolean).map(a => el("p", {className: "alert", textContent: a}));
   if (awaiting(j)) paragraphs.push(el("p", {className: "wait", textContent: `${j.contact_on > j.applied_on ? "Last contact" : "You applied"} ${ago(lastWord(j))}. ` +
@@ -621,13 +628,13 @@ function drawActions(j) {
   link.onclick = () => opened = {j, at: Date.now()};
   link.onauxclick = e => { if (e.button === 1) link.onclick(); };  // middle click opens it too
   const act = (status, text, key) => {
-    const b = key_(text, key, () => mark(status));
+    const b = keyButton(text, key, () => mark(status));
     b.setAttribute("aria-pressed", j.status === status);
     return b;
   };
   return el("div", {className: "actions"}, link.href ? link : null,
-      ...(j.deleted ? [key_("Restore", "D", bin), key_("Clear all", "C", clearTrash)] : [...(awaiting(j) ? [key_("Followed up", "C", followUp), act("ghosted", "Ghosted", "G"), act("rejected", "Rejected", "R")]
-                  : [act("saved", "Save", "S"), act("applied", "Applied", "A")]), key_("Delete", "D", bin)]));
+      ...(j.deleted ? [keyButton("Restore", "D", bin), keyButton("Clear all", "C", clearTrash)] : [...(awaiting(j) ? [keyButton("Followed up", "C", followUp), act("ghosted", "Ghosted", "G"), act("rejected", "Rejected", "R")]
+                  : [act("saved", "Save", "S"), act("applied", "Applied", "A")]), keyButton("Delete", "D", bin)]));
 }
 function drawTracking(j) {
   if (j.deleted || !(j.status || j.notes)) return null;
@@ -718,7 +725,7 @@ function apply(change, what, stay) {
 
 // You opened a posting and came back: ask what you did, so the list never goes out of date.
 let opened = null, asking = null;
-const key_ = (text, key, onclick) => el("button", {onclick}, text, el("kbd", {textContent: key}));
+const keyButton = (text, key, onclick) => el("button", {onclick}, text, el("kbd", {textContent: key}));
 function closeAsk() { asking = null; $("#ask").hidden = true; }
 async function comeBack() {
   if (document.hidden) return Date.now() - visit.last < 4 * HOUR && localStorage.setItem("visit", JSON.stringify(visit));
@@ -732,8 +739,8 @@ async function comeBack() {
   select(j);
   $("#toast").hidden = true;
   $("#askq").textContent = `Did you apply to ${texts(j, "company")}?`;
-  $("#ask .keys").replaceChildren(...[key_("Applied", "A", () => mark("applied")), j.status !== "saved" && key_("Save for later", "S", () => mark("saved")),
-                                      key_("Delete", "D", bin), key_("Not yet", "Esc", closeAsk)].filter(Boolean));
+  $("#ask .keys").replaceChildren(...[keyButton("Applied", "A", () => mark("applied")), j.status !== "saved" && keyButton("Save for later", "S", () => mark("saved")),
+                                      keyButton("Delete", "D", bin), keyButton("Not yet", "Esc", closeAsk)].filter(Boolean));
   $("#ask").hidden = false;
 }
 document.addEventListener("visibilitychange", comeBack);
@@ -753,8 +760,8 @@ function takeBack() {
 function go(i, atOnce) {
   const side = Math.sign(i - view);
   closeSetup();
-  if (!VIEWS[view][2]) shared = picked;  // the fixed tabs share one set of filters, your own have theirs
-  picked = VIEWS[i][2] ? {...VIEWS[i][2]} : shared;
+  if (!VIEWS[view][2]) fixedTabFilters = picked;  // the fixed tabs share one set of filters, your own have theirs
+  picked = VIEWS[i][2] ? {...VIEWS[i][2]} : fixedTabFilters;
   view = i;
   current = null;
   location.hash = i + 1;

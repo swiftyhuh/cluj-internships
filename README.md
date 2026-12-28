@@ -19,22 +19,24 @@ You need Linux, [uv](https://docs.astral.sh/uv/) and Google Chrome (`google-chro
 
     uv run python -m jobscraper             # scan every site; the first time takes the longest
     uv run python -m jobscraper web         # open the website
-    uv run python -m jobscraper --hours 24  # only jobs posted in the last 24 hours
+    uv run python -m jobscraper --hours 24  # only what is new in the last 24 hours
     uv run python -m jobscraper login       # sign in to job sites by hand (juniors.ro shows only 6 jobs without it)
     uv run python -m jobscraper --help      # the rest
 
-`./internships` also opens the website, and `./internships --scan` scans at the same time.
+`./internships` also opens the website, and `./internships --scan` scans at the same time. To run it from any folder:
+`ln -s "$PWD/internships" ~/.local/bin/`.
 
 Indeed asks you to prove you're human. Run `uv run python -m jobscraper --show indeed` and tick the box yourself; without
-that it is skipped.
+that it is skipped. Reading Indeed after the check has not been tested yet.
 
 ## Settings
 
 On the website's Settings tab (it opens by itself the first time):
 
 - Where, which fields, which languages, which hours, paid or not. What doesn't fit moves to "Left out", with the reason.
-- Your skills: jobs that ask for at least two of them get a green bookmark.
-- Companies you never want to see.
+- Your skills: jobs you can apply to that ask for at least two of them get a green bookmark. Start your note on a job with ★
+  to give it a star.
+- Companies you never want to see. These are the only jobs hidden without a trace.
 - Automatic scans: when the main one starts, and how many times a day to look for new jobs on freehire. They need systemd,
   and also run while the website is closed. Log: `journalctl --user -u internships-scan -u internships-quick`.
   Turn them off there before you delete this folder.
@@ -52,3 +54,5 @@ Jobs and applications are in `jobs.db`, and your signed-in browser sessions in `
 ## Tests
 
     uv run python -m unittest discover -s tests
+
+The tests of the page's script need Node.js and are skipped without it.

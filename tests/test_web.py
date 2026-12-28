@@ -10,7 +10,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from jobscraper import config, db, web
+from jobscraper import classify, config, db, web
 from jobscraper.model import Job
 
 
@@ -140,9 +140,33 @@ class Web(unittest.TestCase):
         self.assertEqual(len(web.all_rows(self.con)), 2)
         for key in ("s:1", "s:2"):
             db.record_link(self.con, key, True, self.now)
-        self.assertEqual([(r["key"], r["left_out"]) for r in web.all_rows(self.con)], [("s:1", web.CLOSED)])  # Cluj: can be checked
+        self.assertEqual([(r["key"], r["left_out"]) for r in web.all_rows(self.con)], [("s:1", web.CLOSED), ("s:2", web.CLOSED)])  # both can be checked
         web.save(self.con, {"key": "s:1", "status": "applied"})
         self.assertTrue(web.all_rows(self.con)[0]["closed"])
+
+    def test_next_years_round_shows_although_you_deleted_this_one(self):
+        self.job("1")
+        web.save(self.con, {"key": "s:1", "deleted": "2026-01-10T02:00:00"})
+        self.con.execute("UPDATE jobs SET first_seen = '2026-01-05T10:00:00'")
+        self.job("2")
+        self.job("3", source="t")
+        self.assertEqual([(r["key"], r.get("deleted", "")) for r in web.all_rows(self.con)], [("s:1", "2026-01-10T02:00:00"), ("s:2", "")])
+
+    def test_missing_information_never_loses_a_job(self):
+        self.job("1", location="")                                                              # neither where nor how
+        self.job("2", title="Software Engineer", company="B", level="internship", description="This is unpaid.")  # only the site calls it one
+        self.job("3", title="Web Intern", company="C", description="A longer text")
+        self.job("4", title="Web Intern", company="C", source="t", deadline="2027-01-05")
+        rows = {r["key"]: r for r in web.all_rows(self.con)}
+        self.assertEqual((rows["s:1"]["place"], rows["s:1"]["eligible"]), ("Not stated", "unclear"))
+        self.assertNotIn("left_out", rows["s:1"])
+        self.assertEqual(rows["s:2"]["left_out"], "it's unpaid")
+        self.assertEqual(rows["s:3"]["deadline"], "2027-01-05")
+
+    def test_page_and_server_use_the_same_reasons(self):
+        html = web.PAGE.read_text()
+        for reason in (classify.UNPAID, classify.FEE, classify.ELSEWHERE, web.CLOSED):
+            self.assertIn(json.dumps(reason), html)
 
     def test_added_job_says_whether_the_scan_had_it(self):
         db.record_run(self.con, "s", self.now, 3, True)
@@ -250,8 +274,8 @@ class Web(unittest.TestCase):
                 ({"places": ["hybrid"]}, {**cluj, "mode": "on-site"}, "place"), ({"places": ["hybrid"]}, cluj, ""),  # mode not stated
                 ({"places": ["hybrid"]}, remote, "place"), ({"places": ["anywhere"]}, {**cluj, "mode": "remote"}, ""),
                 ({"places": ["anywhere"]}, cluj, "place"), ({"places": ["on-site"]}, {**remote, "place": "Craiova", "mode": "on-site", "many_cities": True}, ""),
-                ({"places": ["hybrid"]}, {**cluj, "place": "Not stated"}, ""),  # added by hand
-                ({"areas": ["Mobile"]}, cluj, "field"), ({"areas": ["Mobile", "Backend"]}, cluj, ""),
+                ({"places": ["hybrid"]}, {**cluj, "place": "Not stated"}, ""), ({}, {**cluj, "place": "Not stated", "mode": "hybrid"}, ""),
+                ({"areas": ["Mobile"]}, cluj, "field"), ({"areas": ["Mobile", "Backend"]}, cluj, ""), ({"areas": ["Mobile"]}, {**cluj, "areas": ["Software (general)"]}, ""),
                 ({"hours": "part-time"}, cluj, ""), ({"hours": "part-time"}, {**cluj, "time": "full/part-time"}, ""), ({"hours": "part-time"}, {**cluj, "time": "full-time"}, "hours"),
                 ({"hours": "full-time"}, {**cluj, "time": "full/part-time"}, ""), ({"hours": "full-time"}, {**cluj, "time": "part-time"}, "hours"),
                 ({"unpaid": True}, unpaid, ""), ({"unpaid": True}, {**unpaid, "areas": []}, "CS"), ({"unpaid": True}, {**unpaid, "place": "Bucharest", "mode": "on-site"}, "not in Cluj"),

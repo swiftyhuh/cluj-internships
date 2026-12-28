@@ -23,5 +23,7 @@ If `work/` exists, it holds the plans. Work on one session at a time, from its `
 - Test on a temporary database, never on a `jobs.db` that someone uses.
 - Never solve or click human checks. The person does that with `--show`.
 - Keep the pauses between requests to one site. LinkedIn stays off by default, and its limits stay as they are.
+- Whatever is left out must be visible in "Left out" with a true reason, and what a posting doesn't state never removes it.
+- A page that failed to load must not look like the end of a list (`unread` in `fetch.py`).
 - No personal data in the repo: no `jobs.db`, no browser profile, no names, no applications.
 - New logic gets one small test. `tests/test_web.py` cuts pieces of script out of `web.html` by their text, so renaming those parts breaks it.

@@ -16,6 +16,7 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
 from ..classify import CLUJ, INTERN, norm, worth_details
+from ..fetch import GONE
 from ..model import Job
 from .ro_boards import _mode, _text
 
@@ -142,8 +143,9 @@ def _read(name: str, browser, have_details) -> list[Job]:
     for job in list(jobs.values()):
         if worth_details(job) and not have_details(job.key):
             html = browser.html(job.url)
-            if html is None:  # companies leave links to closed internships on their pages
-                del jobs[job.url]
+            if html is None:
+                if browser.last_status in GONE:  # companies leave links to closed internships on their pages
+                    del jobs[job.url]
                 continue
             job.description = _text(_soup(html).body)
             if not job.location and CLUJ.search(norm(job.description)):

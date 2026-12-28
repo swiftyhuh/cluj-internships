@@ -1,6 +1,7 @@
 """Is a job's page still up? freehire keeps closed jobs for days, so every scan ends by opening the ones the user could take.
 Only a page that says so counts as closed. One that can't be checked stays in the lists: better a dead link than a missed job."""
 import re
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from urllib.parse import urljoin, urlparse
@@ -8,7 +9,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 from . import db
-from .classify import norm
+from .classify import CLUJ, norm
 from .fetch import UA, get_json
 from .sources.companies import _soup
 from .sources.freehire import API
@@ -74,10 +75,21 @@ def _same(row: dict) -> tuple[str, str]:
     return norm(row["title"]), norm(row["company"]).partition(" ")[0]  # "Bosch Romania" on LinkedIn is "Bosch Group" elsewhere
 
 
-def closed_on_freehire(row: dict, job_id: str) -> bool:
-    """freehire reads the companies' own pages and says when a job left them. Not if we found this copy later: it may be a new posting."""
-    at = ((get_json(f"{API}/{job_id}", delay=0.15) or {}).get("data") or {}).get("closed_at")
-    return bool(at) and datetime.fromisoformat(at).astimezone().replace(tzinfo=None).isoformat() > row["first_seen"]
+def _same_place(row: dict) -> tuple:
+    """The same job in the same place: a company can close it in one city and keep it in another."""
+    where = norm(row["location"])
+    near = CLUJ.search(where) or where in ("romania", "ro")
+    return *_same(row), "remote" if row["mode"] == "remote" else "cluj" if near else where
+
+
+def closed_on_freehire(row: dict, ids: list[str]) -> bool:
+    """freehire reads the companies' own pages and says when a job left them. True only if it closed every copy it had,
+    and after we found this one: a later one may be a new posting."""
+    for job_id in ids:
+        at = ((get_json(f"{API}/{job_id}", delay=0.15) or {}).get("data") or {}).get("closed_at")
+        if not at or datetime.fromisoformat(at).astimezone().replace(tzinfo=None).isoformat() < row["first_seen"]:
+            return False
+    return True
 
 
 def check(con, browser, rows: list[dict]) -> None:
@@ -86,10 +98,12 @@ def check(con, browser, rows: list[dict]) -> None:
     known = db.closed_links(con, since=(now - timedelta(days=3)).isoformat())
     gone, still_open, unknown = {_same(r) for r in rows if r["key"] in known}, set(), []
     rows = [r for r in rows if r["key"] not in known]
-    # other sites keep a job up after the company closed it: ask freehire about the ones its own scans no longer have
-    on_freehire = {_same(r): r["id"] for r in con.execute("SELECT id, title, company FROM jobs WHERE source = 'freehire' ORDER BY last_seen")}
-    listed = {_same(r) for r in rows if r["key"].startswith("freehire:")}
-    old = {r["key"] for r in rows if _same(r) in on_freehire.keys() - listed and closed_on_freehire(r, on_freehire[_same(r)])}
+    # other sites keep a job up after the company closed it: ask freehire about the ones it knows too
+    on_freehire = defaultdict(list)
+    for r in con.execute("SELECT id, title, company, location, mode FROM jobs WHERE source = 'freehire'"):
+        on_freehire[_same_place(r)].append(r["id"])
+    old = {r["key"] for r in rows if not r["key"].startswith("freehire:")
+           and (ids := on_freehire.get(_same_place(r))) and closed_on_freehire(r, ids)}
     for key in old:
         db.record_link(con, key, True, now.isoformat(timespec="seconds"))
     rows = [r for r in rows if r["key"] not in old]
@@ -102,7 +116,10 @@ def check(con, browser, rows: list[dict]) -> None:
             result = closed_in_browser(browser, url)
             if result is None:
                 blocked.add(host)
-        {True: gone.add, False: still_open.add, None: lambda _: unknown.append(row)}[result](_same(row))
+        if result is None:
+            unknown.append(row)
+        else:
+            (gone if result else still_open).add(_same(row))
         counts[result] += 1
         db.record_link(con, row["key"], bool(result), now.isoformat(timespec="seconds"))
     for row in unknown:  # a LinkedIn copy can't be opened, but it's closed if the company's own page is

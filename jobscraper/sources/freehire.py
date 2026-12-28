@@ -3,7 +3,7 @@ Public API, no key needed for personal use: https://freehire.me/docs/api"""
 import math
 
 from .. import config
-from ..classify import EU, classify, is_internship
+from ..classify import EU, UNPAID, drop_reason, eligibility, is_internship
 from ..fetch import get_json
 from ..model import Job
 from .remote_boards import _day, _plain
@@ -24,9 +24,10 @@ def _region(j: dict) -> str:
 
 
 def _time(j: dict) -> str:
-    hours = j.get("hours_per_week_max") or j.get("hours_per_week_min")
-    if hours:
-        return "part-time" if hours <= 30 else "full-time"
+    least, most = j.get("hours_per_week_min"), j.get("hours_per_week_max")
+    if least or most:
+        part, full = (least or most) <= 30, (most or least) > 30
+        return "full/part-time" if part and full else "part-time" if part else "full-time"
     return TIME.get((j.get("enrichment") or {}).get("employment_type"), "")
 
 
@@ -48,8 +49,8 @@ def _query(params: dict) -> list[dict]:
 def fetch(_browser, have) -> list[Job]:
     # by when freehire first saw a job: a third of the internships are over a day old by then, so the posting date would lose them
     age = {"open_within_days": math.ceil(config.MAX_AGE_HOURS / 24)} if config.MAX_AGE_HOURS else {}
-    # Never exclude what freehire calls "stale": that includes jobs a month old and still open (Bosch Cluj, Dec 2026).
-    # Everything in Cluj, tagged or not: freehire doesn't tag Bosch's "Working Student" jobs as internships.
+    # Never exclude what freehire calls "stale": that includes jobs a month old and still open.
+    # Everything in Cluj, tagged or not: freehire doesn't tag "Working Student" jobs as internships.
     # Then its two intern tags (seniority and employment type), for Romania and remote. Romania again, because freehire
     # leaves the city empty on many Romanian jobs; classify.py finds Cluj in the text and drops the rest.
     searches = [{"cities": "Cluj-Napoca", **age}]
@@ -62,7 +63,7 @@ def fetch(_browser, have) -> list[Job]:
     # On-site in the EU only for well-known companies: all of them would be over 100,000.
     searches += [{"company_slug": ",".join(config.BIG_COMPANIES), "countries": ",".join(sorted(EU)), **level, "posted_within_days": 365, **age}
                  for level in ({"seniority": "intern"}, {"employment_type": "internship"})]
-    # By word for remote too: some have no intern tag (Evowill, Dec 2026). Words match the whole text, so keep only internships.
+    # By word for remote too: some have no intern tag. Words match the whole text, so keep only internships.
     by_word = [{"work_mode": "remote", "q": q, "posted_within_days": 365, **age}
                for q in ("intern", "internship", "trainee", "academy", "apprentice", "praktikum", "werkstudent", "bootcamp",
                          '"working student"', '"co-op"')]
@@ -88,7 +89,7 @@ def fetch(_browser, have) -> list[Job]:
     # Search results cut the text at 1000 characters, often before hours and languages: get all of it for jobs you could take,
     # and once for new jobs labelled as another country, because the text may say anyone can apply.
     for job in jobs.values():
-        if (row := classify(job)) and (row["eligible"] != "restricted" or not have(job.key)):
+        if drop_reason(job) in ("", UNPAID) and (eligibility(job) != "restricted" or not have(job.key)):
             full = get_json(f"{API}/{job.id}", delay=0.15) or {}
             job.description = _plain(full.get("data", {}).get("description")) or job.description
     return list(jobs.values())

@@ -20,6 +20,7 @@ PORT = 8766
 HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 STATUSES = {"", "saved", "applied", "screen", "interview", "offer", "rejected", "ghosted", "dropped"}
 CLOSED = "it's closed"
+REPOST_DAYS = 90  # the same title found again this long after one you handled is a new round, not a copy
 EDITABLE = {"title", "company", "where", "hours", "length", "pay", "skills", "description"}
 
 _lock = Lock()
@@ -39,11 +40,15 @@ def open_rows(con: sqlite3.Connection) -> list[dict]:
                 why = drop_reason(job)
                 if job.key in closed and why in ("", UNPAID):  # the user may allow unpaid ones
                     why = CLOSED
-                if not why or worth_a_look(job):
+                if why in ("", CLOSED) or worth_a_look(job):
                     rows.append({**describe(job), "key": job.key, "first_seen": seen, "description": job.description,
                                  **({"left_out": why} if why else {})})
             _open = stamp, rows
         return _open[1]
+
+
+def _days_between(earlier: str, later: str) -> int:
+    return (date.fromisoformat(later[:10]) - date.fromisoformat(earlier[:10])).days
 
 
 def build_rows(rows: list[dict], tracked: list[dict]) -> list[dict]:
@@ -54,18 +59,23 @@ def build_rows(rows: list[dict], tracked: list[dict]) -> list[dict]:
     rest.sort(key=lambda r: ("left_out" in r, r["place"] != "Cluj-Napoca", r["eligible"] != "yes", -len(r["description"])))
     merged: dict[tuple, dict] = {}
     for r in tracked + rest:
-        # on-site in two cities is two jobs (Microsoft, Barcelona and Tampere)
+        # on-site in two cities is two jobs
         city = norm(r["region"] or r["location"]) if r.get("left_out") == ELSEWHERE else ""
         key = (norm(r["title"]).strip(), norm(r["company"]).strip(), city)
         m = merged.get(key)
-        if not m or r.get("tracked"):  # two tracked applications never merge into one
-            merged[(*key, r["key"]) if m else key] = {**r, "sources": [r["source"]]}
+        if m and r.get("tracked"):  # two tracked applications never merge into one
+            key, m = (*key, r["key"]), None
+        elif m and m.get("tracked") and _days_between(m["first_seen"], r["first_seen"]) > REPOST_DAYS:
+            key = (*key, "again")
+            m = merged.get(key)
+        if not m:
+            merged[key] = {**r, "sources": [r["source"]]}
             continue
         m["sources"] = sorted({*m["sources"], r["source"]})
         for f in ("mode", "time"):
             if m[f] == "unknown":
                 m[f] = r[f]
-        for f in ("posted", "description"):
+        for f in ("posted", "description", "deadline"):
             m[f] = m[f] or r[f]
         m["closed"] = False  # this copy is still listed
     return list(merged.values())

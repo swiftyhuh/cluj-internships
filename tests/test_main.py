@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from jobscraper import __main__ as cli
-from jobscraper import config, db, sources
+from jobscraper import config, db, fetch, sources
 from jobscraper.model import Job
 
 
@@ -54,6 +54,20 @@ class Scan(unittest.TestCase):
             self.addCleanup(con.close)
             self.assertEqual(sorted(j.key for j in db.scanned_jobs(con)), ["ejobs:1", "remotive:1"])
             self.assertEqual(db.scan_info(con)["warnings"], ["ejobs: failed, only 1 postings"])
+
+    def test_a_page_that_did_not_load_never_closes_jobs(self):
+        con = db.connect(":memory:")
+        self.addCleanup(con.close)
+        job = Job("remotive", "1", "u", "Java Intern", "Acme", mode="remote")
+        for status, complete in ((404, 1), (403, 0)):  # no such page = the end of the list; refused = there may be more
+            answer = mock.Mock(ok=False, status_code=status)
+
+            def source(browser, have):
+                fetch.get_json("https://x.y", delay=0)
+                return [job]
+            with mock.patch.dict(cli.SOURCES, {"remotive": source}), mock.patch.object(fetch._http, "get", return_value=answer), mock.patch("builtins.print"):
+                warning = cli.scan(con, None, "remotive", f"2026-12-{status}")
+            self.assertEqual((con.execute("SELECT complete FROM runs ORDER BY rowid DESC").fetchone()[0], bool(warning)), (complete, not complete))
 
 
 if __name__ == "__main__":

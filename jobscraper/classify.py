@@ -163,9 +163,8 @@ FULL = rx(r"full[- ]time|\b40 ?(?:h|hours|ore)\b|norma intreaga|\b8 ?(?:ore|hour
 def is_internship(job: Job) -> bool:
     title = norm(job.title)
     # freehire guesses the level and often labels regular jobs as internships; trust it only for the few Cluj ones
-    labelled = job.level == "internship" and (job.source != "freehire" or CLUJ.search(norm(job.location)))
-    labelled = labelled or job.level == "internship" and INTERN_TEXT.search(norm(job.description))
-    return not NOT_INTERN.search(title) and bool(labelled or INTERN.search(title))
+    trusted = job.source != "freehire" or CLUJ.search(norm(job.location)) or INTERN_TEXT.search(norm(job.description))
+    return not NOT_INTERN.search(title) and bool(INTERN.search(title) or job.level == "internship" and trusted)
 
 
 def not_cs(title: str) -> bool:
@@ -277,9 +276,14 @@ def asks_fee(job: Job) -> bool:
     return any(not NO_FEE.search(text[max(0, m.start() - 50):m.end() + 40]) for m in ASKS_FEE.finditer(text))
 
 
+def words(name: str) -> str:
+    """'Acme, Inc.' -> 'acme inc'"""
+    return " ".join(re.findall(r"\w+", norm(name)))
+
+
 def hidden(company: str, names: list[str]) -> bool:
-    words = " ".join(re.findall(r"\w+", norm(company)))
-    return any(f" {' '.join(re.findall(r'\w+', n))} " in f" {words} " for n in names)
+    """names: as words() returns them. Whole words only: "acme" doesn't hide "Acmeology"."""
+    return any(f" {n} " in f" {words(company)} " for n in names)
 
 
 def drop_reason(job: Job) -> str:
@@ -294,7 +298,8 @@ def drop_reason(job: Job) -> str:
         return UNPAID
     if not areas(job):
         return "it doesn't look like CS"
-    if work_mode(job) != "remote" and not maybe_cluj(job):
+    nowhere = norm(job.region or job.location) in NO_PLACE  # says neither where nor how: to be checked, not dropped
+    if work_mode(job) != "remote" and not maybe_cluj(job) and not nowhere:
         return ELSEWHERE
     return ""
 
@@ -303,7 +308,7 @@ def worth_a_look(job: Job) -> bool:
     """A job we left out that the user should be able to check: any internship in Cluj or maybe in Cluj, and CS ones that are
     unpaid or ask for a fee but open to the user, on-site elsewhere in Romania, or on-site in the EU (freehire.py only asks for well-known companies)."""
     title = norm(job.title)
-    if INTERN.search(title) and (CLUJ.search(norm(job.location)) or no_city(job)):
+    if (INTERN.search(title) or is_internship(job)) and (CLUJ.search(norm(job.location)) or no_city(job)):
         return True
     if not is_internship(job) or not areas(job):
         return False

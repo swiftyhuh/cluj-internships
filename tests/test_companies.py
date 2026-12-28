@@ -17,6 +17,8 @@ LIST = f"""<nav><a href="/career/internships">Internships at Yonder</a></nav>
 
 
 class FakeBrowser:
+    last_status = 404
+
     def __init__(self, pages):
         self.pages, self.opened = pages, []
 

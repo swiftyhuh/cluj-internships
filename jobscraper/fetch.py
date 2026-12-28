@@ -1,6 +1,7 @@
 """Two ways to load a URL: plain HTTP for JSON APIs, a real Chrome for HTML sites."""
 import random
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -11,6 +12,16 @@ from playwright.sync_api import sync_playwright
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 PROFILE_DIR = Path(__file__).resolve().parent.parent / ".browser-profile"
 RETRY_STATUS = {429, 500, 502, 503, 504}
+GONE = (404, 410)  # an answer, not a failure: the page doesn't exist
+
+
+class Unread(threading.local):
+    """Pages the current source couldn't load. To the sources such a page looks like the end of a list, so scan() must
+    know, or the jobs on it would count as closed."""
+    pages = 0
+
+
+unread = Unread()
 
 _http = requests.Session()
 _http.headers["User-Agent"] = UA
@@ -44,9 +55,12 @@ def _get(url: str, params: dict | None, delay: float, tries: int):
             if r.ok:
                 return r
             print(f"    ! {url}: HTTP {r.status_code}")
-            if r.status_code not in RETRY_STATUS:
+            if r.status_code in GONE:
                 return None
+            if r.status_code not in RETRY_STATUS:
+                break
         time.sleep(10 * (attempt + 1))
+    unread.pages += 1
     return None
 
 
@@ -124,7 +138,7 @@ class Browser:
                             self.last_status = status = 200
                         except PlaywrightError:
                             print(f"    ! {url}: human check not cleared; run with --show and solve it once by hand")
-                            return None
+                            break
                     if status and status < 400:
                         if wait_for:
                             try:
@@ -135,10 +149,13 @@ class Browser:
                         self.last_url = page.url
                         return page.content()
                     print(f"    ! {url}: HTTP {status}")
-                    if status not in RETRY_STATUS:
+                    if status in GONE:
                         return None
+                    if status not in RETRY_STATUS:
+                        break
                 if attempt + 1 < tries:
                     time.sleep(15 * (attempt + 1))
+            unread.pages += 1
             return None
         finally:
             page.close()

@@ -22,8 +22,9 @@ class Settings(unittest.TestCase):
     def test_kept_and_merged(self):
         self.assertFalse(settings.load(self.con)["asked"])
         web.change_settings(self.con, {"tabs": []})
-        self.assertFalse(settings.load(self.con)["asked"])  # a tab was changed, the questions weren't answered
-        web.change_settings(self.con, {"places": ["hybrid"], "hidden": [" ACME  Corp ", ""]})
+        web.change_settings(self.con, {"tabs": []})
+        self.assertFalse(settings.load(self.con)["asked"])  # tabs were changed, the questions weren't answered
+        web.change_settings(self.con, {"places": ["hybrid"], "hidden": [" ACME  Corp, ", "", "."]})
         now = settings.load(self.con)
         self.assertEqual((now["places"], now["hidden"], now["tabs"], now["quick"], now["asked"]), (["hybrid"], ["acme corp"], [], 1, True))
 

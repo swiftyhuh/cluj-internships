@@ -1,5 +1,5 @@
 """Automatic scans, as systemd timers of the user: the website is only open now and then, so it can't start them itself.
-Nothing is installed until the user turns them on in Settings. Log: journalctl --user -u internships-scan"""
+Nothing is installed until the user turns them on in Settings. Log: journalctl --user -u internships-scan -u internships-quick"""
 import subprocess
 import sys
 from pathlib import Path
@@ -15,8 +15,8 @@ Description=Internships: {what}
 [Service]
 Type=oneshot
 WorkingDirectory={root}
-# offline, every site would fail: wait for the internet
-ExecStartPre=/bin/sh -c 'until getent hosts freehire.me >/dev/null; do sleep 30; done'
+# offline, every site would fail: wait for the internet, but after an hour try anyway
+ExecStartPre=-timeout 1h /bin/sh -c 'until getent hosts freehire.me >/dev/null; do sleep 30; done'
 ExecStart="{python}" -u -m jobscraper {args}
 """
 # Persistent: a time missed because the computer was off is made up for at the next login

@@ -79,6 +79,8 @@ class Freehire(unittest.TestCase):
                 return freehire.fetch(None, lambda key: False)[0]
         row = classify(read(intern))
         self.assertEqual((row["time"], row["deadline"], row["many_cities"], row["eligible"]), ("part-time", "2027-01-10", True, "yes"))
+        for least, most, hours in ((20, 40, "full/part-time"), (15, None, "part-time"), (35, 40, "full-time"), (None, None, "")):
+            self.assertEqual(freehire._time({"hours_per_week_min": least, "hours_per_week_max": most}), hours)
         self.assertIsNone(classify(read({**intern, "reality": {"mass_posting_count": 1}})))  # only in Craiova
         self.assertFalse(classify(read({**intern, "location": "Cluj-Napoca"}))["many_cities"])
         self.assertIsNone(classify(read({**intern, "location": "Dublin", "countries": ["ie"]})))
