@@ -9,7 +9,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 from . import db
-from .classify import CLUJ, norm
+from .classify import CLUJ, norm, pay_on_page
 from .fetch import UA, get_json
 from .sources.companies import _soup
 from .sources.freehire import API
@@ -36,14 +36,14 @@ def lost(asked: str, got: str) -> bool:
     return a.hostname == g.hostname and a.path.rstrip("/") != g.path.rstrip("/") and not any(i in got for i in ids)
 
 
-def closed(url: str) -> tuple[bool | None, str]:
-    """Closed or not (None if a plain request can't tell), and where the link really leads."""
+def closed(url: str) -> tuple[bool | None, str, str]:
+    """Closed or not (None if a plain request can't tell), where the link really leads, and the page's text."""
     first = None  # the job's real address, behind freehire's forwarding one
     try:
         for _ in range(8):
             host = urlparse(url).hostname or ""
             if SKIP.search(host):
-                return None, url
+                return None, url, ""
             if host != "freehire.me":
                 first = first or url
             if job := re.fullmatch(r"(https://[\w-]+\.bamboohr\.com/careers/\d+)(?:[/?].*)?", url):
@@ -53,22 +53,23 @@ def closed(url: str) -> tuple[bool | None, str]:
                 break
             url = urljoin(url, r.headers["location"])
     except requests.RequestException:
-        return None, url
+        return None, url, ""
     if r.status_code in (404, 410) or first and lost(first, url):
-        return True, url
+        return True, url, ""
     if r.status_code != 200:
-        return None, url
+        return None, url, ""
     if "json" in r.headers.get("content-type", ""):
-        return False, url
+        return False, url, ""
     text = _soup(r.text).get_text(" ", strip=True)
-    return says_closed(text) or (False if text else None), url
+    return says_closed(text) or (False if text else None), url, text
 
 
-def closed_in_browser(browser, url: str) -> bool | None:
+def closed_in_browser(browser, url: str) -> tuple[bool | None, str]:
     html = browser.html(url, delay=0.5, tries=1, wait_for="h1")
     if html is None:
-        return True if browser.last_status in (404, 410) else None
-    return says_closed(_soup(html).get_text(" ", strip=True)) or lost(url, browser.last_url)
+        return True if browser.last_status in (404, 410) else None, ""
+    text = _soup(html).get_text(" ", strip=True)
+    return says_closed(text) or lost(url, browser.last_url), text
 
 
 def _same(row: dict) -> tuple:
@@ -90,7 +91,7 @@ def closed_on_freehire(row: dict, ids: list[str]) -> bool:
 
 
 def check(con, browser, rows: list[dict]) -> None:
-    """Remember which of these jobs are closed. Those found closed are looked at again after 3 days, in case we were wrong."""
+    """Remember which of these jobs are closed, and what their pages say about pay. Those found closed are looked at again after 3 days, in case we were wrong."""
     now = datetime.now()
     known = db.closed_links(con, since=(now - timedelta(days=3)).isoformat())
     gone, still_open, unknown = {_same(r) for r in rows if r["key"] in known}, set(), []
@@ -107,10 +108,10 @@ def check(con, browser, rows: list[dict]) -> None:
     with ThreadPoolExecutor(12) as pool:
         results = list(pool.map(lambda r: closed(r["url"]), rows))
     blocked, counts = set(), {True: 0, False: 0, None: 0}
-    for row, (result, url) in zip(rows, results):
+    for row, (result, url, text) in zip(rows, results):
         host = urlparse(url).hostname or ""
         if result is None and not SKIP.search(host) and host not in blocked:  # never opens LinkedIn: url is past all forwarding
-            result = closed_in_browser(browser, url)
+            result, text = closed_in_browser(browser, url)
             if result is None:
                 blocked.add(host)
         if result is None:
@@ -118,7 +119,7 @@ def check(con, browser, rows: list[dict]) -> None:
         else:
             (gone if result else still_open).add(_same(row))
         counts[result] += 1
-        db.record_link(con, row["key"], bool(result), now.isoformat(timespec="seconds"))
+        db.record_link(con, row["key"], bool(result), now.isoformat(timespec="seconds"), pay_on_page(row["title"], text))
     for row in unknown:  # a LinkedIn copy can't be opened, but it's closed if the company's own page is
         if _same(row) in gone - still_open:
             db.record_link(con, row["key"], True, now.isoformat(timespec="seconds"))

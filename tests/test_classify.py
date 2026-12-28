@@ -1,6 +1,6 @@
 import unittest
 
-from jobscraper.classify import classify, drop_reason, hidden, worth_a_look
+from jobscraper.classify import classify, drop_reason, hidden, pay_on_page, worth_a_look
 from jobscraper.model import Job
 from jobscraper.sources.freehire import _region
 
@@ -203,6 +203,13 @@ class Classify(unittest.TestCase):
                                   ("Product Management Intern", "SQL, Python. You study computer science.", False), ("Summer Internship 2027", "You write software in Python.", True),
                                   ("GameDev Internship", "Java, Git and software development.", True), ("SAP Support Intern", "Help our software development teams.", True), ("Full Stack Internship", "", True), ("Digital Forensics Intern", "", True)):
             self.assertEqual(bool(classify(job(title, "Cluj-Napoca", description=text))), want, title)
+
+    def test_pay_on_the_jobs_own_page(self):
+        for text, want in (("Home Data Intern Acme 4.8 No fixed duration Unpaid Remote", "Unpaid"), ("Data Intern $20 - $30 / hourly Remote", "$20 - $30 / hourly"),
+                           ("Data Intern ₹1L – ₹1.5L No equity", "₹1L – ₹1.5L"), ("Data Intern Acme. This is not an unpaid internship.", ""), ("Data Intern Acme. 10 days of unpaid leave.", ""),
+                           ("Data Intern Acme Similar jobs Web Intern Unpaid", ""), ("Data Intern More jobs Acme " + "x " * 200 + "This is an unpaid internship.", "Unpaid"),
+                           ("Data Intern Acme " + "x " * 200 + "We raised $5M", ""), ("Acme raised $5M. We hire.", "")):
+            self.assertEqual(pay_on_page("Data Intern", text), want, text[:60])
 
     def test_a_title_that_names_a_far_place_is_for_people_there(self):
         anyone = "We hire people from anywhere."

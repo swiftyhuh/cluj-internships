@@ -789,7 +789,7 @@ function payOf(j) {
   const find = r => (j.description || "").match(new RegExp(r, "i")), named = find(NAMED_PAY);
   const amount = named?.[1] || named?.[2] || find(PAY)?.[0];
   if (amount) return amount.replace(/\s+/g, " ").replace(/[.,]+$/, "");
-  return j.left_out === "it's unpaid" ? "Unpaid" : find(PAID) ? "Paid, amount not stated" : "Not stated";
+  return j.left_out === "it's unpaid" ? "Unpaid" : j.page_pay || (find(PAID) ? "Paid, amount not stated" : "Not stated");
 }
 const LENGTH = `\\b${RANGE}[- ](?:months?|luni)\\b(?!(?: of)?[ -]experience)`;
 const CLUES = [HOURS, PAY, MONEY, LENGTH, "(?:un)?paid internship|stipend", "(?:part|full)[- ]time|flexible (?:hours|schedule|working hours)|program flexibil|normă (?:redusă|întreagă)",

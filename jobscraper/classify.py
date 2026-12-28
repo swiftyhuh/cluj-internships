@@ -321,10 +321,34 @@ def hidden(company: str, names: list[str]) -> bool:
     return any(f" {n} " in f" {words(company)} " for n in names)
 
 
+def says_unpaid(text: str, denied: re.Pattern = NOT_THE_PAY) -> bool:
+    text = norm(text)
+    return any(not denied.search(text[max(0, m.start() - 30):m.start()]) for m in UNPAID_DESC.finditer(text))
+
+
 def unpaid(job: Job) -> bool:
-    text = norm(job.description)
-    return bool(UNPAID_TITLE.search(norm(job.title))) or any(
-        not NOT_THE_PAY.search(text[max(0, m.start() - 30):m.start()]) for m in UNPAID_DESC.finditer(text))
+    return bool(UNPAID_TITLE.search(norm(job.title))) or says_unpaid(job.description)
+
+
+# On a page the facts stand side by side without a full stop ("No fixed duration Unpaid Remote"), so only a word right before counts.
+NOT_UNPAID = rx(r"\b(?:not|never|no|concedi\w+|zile)(?: an?)? $")
+# Below these a page lists other jobs, with their own pay.
+OTHER_JOBS = re.compile(r"\b(?:similar|related|recommended|other|latest)\s+(?:jobs|roles|positions|internships|openings)\b|\bmore jobs (?:from|at|like|in|for|you)\b|\bjobs you may\b|joburi similare", re.I)
+_SUM = r"[$€£₹]\s?\d[\d.,]*\s?[kl]?\b"
+AMOUNT = re.compile(rf"{_SUM}(?:\s?(?:-|–|to)\s?(?:{_SUM}|\d[\d.,]*\s?[kl]?\b))?(?:\s?(?:/|per|an?)\s?(?:hour|hourly|hr|month|monthly|week|year|yr)\b)?", re.I)
+
+
+def pay_on_page(title: str, text: str) -> str:
+    """What the job's own page says about pay: "Unpaid", an amount right after the title, or "". Many sites show it above the
+    text, and the site we have the job from doesn't pass it on."""
+    at = text.lower().find(title.lower())
+    text = text[max(at, 0):]
+    if end := OTHER_JOBS.search(text, len(title)):
+        text = text[:end.start()]
+    if says_unpaid(text, NOT_UNPAID):
+        return "Unpaid"
+    amount = at >= 0 and AMOUNT.search(text[len(title):len(title) + 200])
+    return amount[0].strip() if amount else ""
 
 
 def drop_reason(job: Job) -> str:

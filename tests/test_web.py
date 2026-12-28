@@ -43,6 +43,13 @@ class Web(unittest.TestCase):
         db.upsert(self.con, Job(source, id, "https://x.y/" + id, title, company, location, **kw), when or self.now)
         self.con.commit()
 
+    def test_unpaid_on_its_page_moves_a_job_to_left_out(self):
+        self.job("1"), self.job("2", title="Web Intern", company="B")
+        db.record_link(self.con, "s:1", False, self.now, "Unpaid")
+        db.record_link(self.con, "s:2", False, self.now, "$20 / hour")
+        self.assertEqual({r["title"]: (r.get("left_out"), r["page_pay"]) for r in web.all_rows(self.con)},
+                         {"Java Intern": (classify.UNPAID, "Unpaid"), "Web Intern": (None, "$20 / hour")})
+
     def test_only_changed_jobs_are_sorted_again(self):
         self.job("1"), self.job("2", title="Finance Intern", location="Paris"), self.job("3", title="Web Intern", description="Unpaid.")
 

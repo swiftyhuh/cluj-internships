@@ -28,7 +28,7 @@ def connect(path: str) -> sqlite3.Connection:
     con.execute("CREATE TABLE IF NOT EXISTS tracking (key TEXT PRIMARY KEY, status TEXT, notes TEXT, applied_on TEXT,"
                 " edits TEXT, contact_on TEXT, scan_note TEXT, deleted TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, data TEXT)")  # one row, see settings.py
-    for table, columns in (("tracking", ("edits", "contact_on", "scan_note", "deleted")), ("jobs", COLS)):
+    for table, columns in (("tracking", ("edits", "contact_on", "scan_note", "deleted")), ("jobs", COLS), ("links", ("pay",))):
         have = [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]
         for column in columns:  # added after the first version
             if column not in have:
@@ -94,9 +94,15 @@ def open_jobs(con: sqlite3.Connection, oldest: str) -> list[tuple[Job, str]]:
     return [(_job(r), r["first_seen"]) for r in rows]
 
 
-def record_link(con: sqlite3.Connection, key: str, closed: bool, now: str) -> None:
-    con.execute("INSERT OR REPLACE INTO links VALUES (?, ?, ?)", (key, closed, now))
+def record_link(con: sqlite3.Connection, key: str, closed: bool, now: str, pay: str = "") -> None:
+    """pay: what the page says about it, see classify.pay_on_page. A page that can't be read this time keeps what it said before."""
+    con.execute("INSERT INTO links (key, closed, checked, pay) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET closed = excluded.closed,"
+                " checked = excluded.checked, pay = COALESCE(NULLIF(excluded.pay, ''), pay)", (key, closed, now, pay))
     con.commit()
+
+
+def page_pay(con: sqlite3.Connection) -> dict[str, str]:
+    return {r[0]: r[1] for r in con.execute("SELECT key, pay FROM links WHERE pay <> ''")}
 
 
 def closed_links(con: sqlite3.Connection, since: str = "") -> set[str]:

@@ -73,12 +73,15 @@ def open_rows(con: sqlite3.Connection) -> list[dict]:
                  *con.execute("SELECT MAX(checked), SUM(closed) FROM links").fetchone(), date.today())
         if _open[0] != stamp:
             oldest = (datetime.now() - timedelta(days=config.REPORT_DAYS)).isoformat(timespec="seconds")
-            closed, rows = db.closed_links(con), []
+            closed, pays, rows = db.closed_links(con), db.page_pay(con), []
             for job, seen, why, look, labels in sort_jobs(con, db.open_jobs(con, oldest)):
+                pay = pays.get(job.key, "")
+                if pay == "Unpaid" and not why:  # its text doesn't say so, its page does
+                    why, look = UNPAID, True
                 if job.key in closed and why in ("", UNPAID):  # the user may allow unpaid ones
                     why = CLOSED
                 if why in ("", CLOSED) or look:
-                    rows.append({**labels, "key": job.key, "first_seen": seen, "description": job.description,
+                    rows.append({**labels, "key": job.key, "first_seen": seen, "description": job.description, "page_pay": pay,
                                  **({"left_out": why} if why else {})})
             _open = stamp, rows
         return _open[1]
@@ -112,7 +115,7 @@ def build_rows(rows: list[dict], tracked: list[dict]) -> list[dict]:
         for f in ("mode", "time"):
             if m[f] == "unknown":
                 m[f] = r[f]
-        for f in ("posted", "description", "deadline"):
+        for f in ("posted", "description", "deadline", "page_pay"):
             m[f] = m[f] or r[f]
         m["closed"] = False  # this copy is still listed
     return list(merged.values())
@@ -122,7 +125,8 @@ def all_rows(con: sqlite3.Connection) -> list[dict]:
     names = settings.load(con)["hidden"]
     rows = [r for r in open_rows(con) if not hidden(r["company"], names)]
     still_open = {r["key"] for r in rows if r.get("left_out") != CLOSED}
-    tracked = [{**describe(job), "key": job.key, "first_seen": seen, "description": job.description, **t, "tracked": True,
+    pays = db.page_pay(con)
+    tracked = [{**describe(job), "key": job.key, "first_seen": seen, "description": job.description, "page_pay": pays.get(job.key, ""), **t, "tracked": True,
                 "closed": job.source != "manual" and job.key not in still_open} for job, seen, t in db.tracked_jobs(con)]
     return build_rows(rows, tracked)
 

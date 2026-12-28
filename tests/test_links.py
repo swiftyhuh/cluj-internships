@@ -42,9 +42,12 @@ class Links(unittest.TestCase):
             ("f:2", "https://b.example/2", "Web Intern", "B"), ("f:3", "https://b.example/3", "Web Intern", "B"),
             ("li:2", "https://www.linkedin.com/jobs/view/2", "Web Intern", "B")]]
         answers = {"https://ibm.example/1": True, "https://b.example/2": True, "https://b.example/3": False}
-        with mock.patch.object(links, "closed", lambda url: (answers.get(url), url)):
+        with mock.patch.object(links, "closed", lambda url: (answers.get(url), url, "Web Intern B No fixed duration Unpaid Remote" if url.endswith("3") else "")):
             links.check(con, mock.Mock(), rows)
         self.assertEqual(db.closed_links(con), {"f:1", "li:1", "f:2"})  # B has another copy that is open
+        self.assertEqual(db.page_pay(con), {"f:3": "Unpaid"})
+        db.record_link(con, "f:3", False, "2026-12-29")  # not readable this time
+        self.assertEqual(db.page_pay(con), {"f:3": "Unpaid"})
 
     def test_copy_goes_when_freehire_says_the_company_closed_it(self):
         con = db.connect(":memory:")
@@ -57,7 +60,7 @@ class Links(unittest.TestCase):
              ("Listed Intern", "2026-12-19T21:00:00"), ("Unknown Intern", "2026-12-19T21:00:00"), ("Other City Intern", "2026-12-19T21:00:00")])]
         at = {"0": "2026-12-20T12:02:20Z", "1": None, "2": "2026-12-20T12:02:20Z", "3": "2026-12-20T12:02:20Z", "4": None, "5": "2026-12-20T12:02:20Z"}
         with mock.patch.object(links, "get_json", lambda url, **_: {"data": {"closed_at": at[url[-1]]}}), \
-                mock.patch.object(links, "closed", lambda url: (False, url)):
+                mock.patch.object(links, "closed", lambda url: (False, url, "")):
             links.check(con, mock.Mock(), rows)
         self.assertEqual(db.closed_links(con), {"hipo:0"})  # 1 is open, 2 was posted again later, 3 has a second copy that is open, 5 closed in another city
 
