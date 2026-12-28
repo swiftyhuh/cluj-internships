@@ -9,8 +9,9 @@ import requests
 
 from . import db
 from .classify import norm
-from .fetch import UA
+from .fetch import UA, get_json
 from .sources.companies import _soup
+from .sources.freehire import API
 
 # LinkedIn: its pages are limited to protect the account. The others limit us or show a human check to programs.
 SKIP = re.compile(r"(?:^|\.)(?:linkedin\.com|juniors\.ro|indeed\.com|himalayas\.app|devglobaljobs\.com|startup\.jobs|ubbcluj\.ro)$")
@@ -73,12 +74,25 @@ def _same(row: dict) -> tuple[str, str]:
     return norm(row["title"]), norm(row["company"]).partition(" ")[0]  # "Bosch Romania" on LinkedIn is "Bosch Group" elsewhere
 
 
+def closed_on_freehire(row: dict, job_id: str) -> bool:
+    """freehire reads the companies' own pages and says when a job left them. Not if we found this copy later: it may be a new posting."""
+    at = ((get_json(f"{API}/{job_id}", delay=0.15) or {}).get("data") or {}).get("closed_at")
+    return bool(at) and datetime.fromisoformat(at).astimezone().replace(tzinfo=None).isoformat() > row["first_seen"]
+
+
 def check(con, browser, rows: list[dict]) -> None:
     """Remember which of these jobs are closed. Those found closed are looked at again after 3 days, in case we were wrong."""
     now = datetime.now()
     known = db.closed_links(con, since=(now - timedelta(days=3)).isoformat())
     gone, still_open, unknown = {_same(r) for r in rows if r["key"] in known}, set(), []
     rows = [r for r in rows if r["key"] not in known]
+    # other sites keep a job up after the company closed it: ask freehire about the ones its own scans no longer have
+    on_freehire = {_same(r): r["id"] for r in con.execute("SELECT id, title, company FROM jobs WHERE source = 'freehire' ORDER BY last_seen")}
+    listed = {_same(r) for r in rows if r["key"].startswith("freehire:")}
+    old = {r["key"] for r in rows if _same(r) in on_freehire.keys() - listed and closed_on_freehire(r, on_freehire[_same(r)])}
+    for key in old:
+        db.record_link(con, key, True, now.isoformat(timespec="seconds"))
+    rows = [r for r in rows if r["key"] not in old]
     with ThreadPoolExecutor(12) as pool:
         results = list(pool.map(lambda r: closed(r["url"]), rows))
     blocked, counts = set(), {True: 0, False: 0, None: 0}
@@ -94,4 +108,4 @@ def check(con, browser, rows: list[dict]) -> None:
     for row in unknown:  # a LinkedIn copy can't be opened, but it's closed if the company's own page is
         if _same(row) in gone - still_open:
             db.record_link(con, row["key"], True, now.isoformat(timespec="seconds"))
-    print(f"[links] {len(rows)} jobs opened: {counts[True]} closed, {counts[False]} open, {counts[None]} can't be checked")
+    print(f"[links] {len(rows)} jobs opened: {counts[True]} closed, {counts[False]} open, {counts[None]} can't be checked; {len(old)} closed by the company")

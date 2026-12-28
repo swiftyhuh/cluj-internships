@@ -23,10 +23,11 @@ def connect(path: str) -> sqlite3.Connection:
     # the user's applications; status '' = none
     con.execute("CREATE TABLE IF NOT EXISTS tracking (key TEXT PRIMARY KEY, status TEXT, notes TEXT, applied_on TEXT,"
                 " edits TEXT, contact_on TEXT, scan_note TEXT, deleted TEXT)")
-    have = [c["name"] for c in con.execute("PRAGMA table_info(tracking)")]
-    for column in ("edits", "contact_on", "scan_note", "deleted"):  # added after the first version
-        if column not in have:
-            con.execute(f"ALTER TABLE tracking ADD COLUMN {column} TEXT")
+    for table, columns in (("tracking", ("edits", "contact_on", "scan_note", "deleted")), ("jobs", COLS)):
+        have = [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]
+        for column in columns:  # added after the first version
+            if column not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     return con
 
 

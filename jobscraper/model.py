@@ -16,6 +16,8 @@ class Job:
     region: str = ""       # who may apply remotely, as stated by the source ("USA", "Europe", "Worldwide"...)
     posted: str = ""       # YYYY-MM-DD
     description: str = ""
+    deadline: str = ""     # YYYY-MM-DD, last day to apply
+    copies: str = ""       # how many open postings of this same job the source folded into this one
 
     @property
     def key(self) -> str:

@@ -216,7 +216,7 @@ const ABROAD = new RegExp(String.raw`\b(?:enrolled|studying|must (?:be )?(?:resi
   + String.raw`(?:(?!romania|europe|\beu\b|anywhere)[^.;•\n]){0,80}?\b(?:(?:in|at|of) (?:the |an? )?(?:u\.s\.|usa|united states|uk|united kingdom|netherlands|canada|india|germany|france|spain|italy|poland|portugal|ukraine|switzerland|austria|ireland`
   + String.raw`|american|british|canadian|indian|german|french|spanish|italian|polish|portuguese|ukrainian|swiss|austrian|irish|dutch)|(?:in|of) the us)\b(?![^.;•\n]{0,80}(?:romania|europe|\beu\b|anywhere))`, "i");
 // You can apply: in Cluj, or remote and open to Romania, and nothing in the text rules you out.
-const canApply = j => mine(j) && j.eligible === "yes" && !j.langs.length && !NOT_ME.test(j.description) && !ABROAD.test(j.description);
+const canApply = j => mine(j) && j.eligible === "yes" && !j.langs.length && !j.many_cities && !NOT_ME.test(j.description) && !ABROAD.test(j.description);
 // Best match: you can apply, and it asks for at least two of your skills (SKILLS in config.py).
 let mySkills = [];
 const pick = j => mine(j) && j.notes.startsWith("★");  // researched and worth applying: the note says why
@@ -228,11 +228,11 @@ function match(j) {
 let cleared = localStorage.getItem("cleared") || "";
 const TRASH = VIEWS.push(["Deleted", j => j.deleted > cleared]) - 1;
 // Section titles in the order they are shown. Part-time first: it has to fit next to university.
-const PART = "Part-time", NO_HOURS = "Hours not stated", FULL = "Full-time", LANGUAGE = "Needs another language", NO_COUNTRY = "Country not stated, check first",
+const PART = "Part-time", NO_HOURS = "Hours not stated", FULL = "Full-time", LANGUAGE = "Needs another language", NO_COUNTRY = "Country not stated, check first", MANY = "In several cities, check for Cluj",
       OLD = "Posted over a month ago", ELSEWHERE = "Only for people in other countries", NUDGE = "Time to follow up", SILENT = `No answer in ${GHOSTED} days, probably ghosted`, DELETED = "Latest deleted";
 // Headings of the "Left out" tab, by why a job is there.
 const LEFT = {"it's not in Cluj or remote": "On-site in another city or country", "it's unpaid": "Unpaid", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
-const SECTIONS = [...Object.values(LEFT), LEFT_OTHER, PART, NO_HOURS, FULL, LANGUAGE, NO_COUNTRY, OLD, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
+const SECTIONS = [...Object.values(LEFT), LEFT_OTHER, PART, NO_HOURS, FULL, LANGUAGE, NO_COUNTRY, MANY, OLD, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
 const lastWord = j => j.contact_on > j.applied_on ? j.contact_on : j.applied_on;  // applied, followed up or heard back
 const waited = j => WAITING.includes(j.status) && lastWord(j) ? days(lastWord(j)) : 0;
 const due = j => !j.deleted && waited(j) >= FOLLOW_UP;
@@ -245,6 +245,7 @@ function section(j) {
   if (!j.status && j.posted && days(j.posted) > 30) return OLD;
   if (j.langs.length) return LANGUAGE;
   if (j.eligible === "unclear") return NO_COUNTRY;
+  if (j.many_cities) return MANY;
   return j.time.includes("part") ? PART : j.time === "full-time" ? FULL : NO_HOURS;
 }
 // Only "Best for me" has section titles; the others are one plain list. Jobs without the value go last.
@@ -447,6 +448,10 @@ function renderFilters() {
   }));
 }
 
+// Many sites fill in a date a year away when there is no real deadline: only a near one means something.
+const soon = d => d && new Date(d + "T00:00") - today < 60 * DAY;
+const deadline = d => new Date(d + "T00:00").toLocaleDateString("en-GB", {day: "numeric", month: "long"}) + (new Date(d + "T00:00") < today ? ", already passed" : "");
+
 function select(j, open) {
   if (j !== asking) closeAsk();
   visit.last = Date.now();  // you're here, so the visit goes on
@@ -473,17 +478,17 @@ function select(j, open) {
   const applied = el("input", {type: "date", value: j.applied_on, onchange: () => store(j, {applied_on: applied.value})});
   const notes = el("textarea", {rows: 1, value: j.notes, onchange: () => store(j, {notes: notes.value})});
   const alerts = [j.scan_note, j.left_out && `Not in your lists because ${j.left_out}. Save it if that's wrong.`,
-                  j.no_city && "Somewhere in Romania: the city isn't stated.", j.closed && "No longer listed on the site where it was found.", j.langs.length && `Asks for ${j.langs.join(" and ")}.`,
+                  j.no_city && "Somewhere in Romania: the city isn't stated.", j.many_cities && "Posted in several cities, but only one is shown here. Check if Cluj is another.", j.closed && "No longer listed on the site where it was found.", j.langs.length && `Asks for ${j.langs.join(" and ")}.`,
                   j.eligible === "restricted" && `Only for people in ${j.region || j.place}.`, !j.tracked && j.eligible === "unclear" && (j.place === "Not stated" ? "Doesn't say which countries can apply." : `Labelled ${j.region || j.place}, but the text says anyone can apply. Check first.`)];
   const ago = d => days(d) === 0 ? "today" : days(d) === 1 ? "yesterday" : days(d) + " days ago";
   const says = r => j.description.match(new RegExp(r, "i"))?.[0].replace(/\s+/g, " ");  // what the text itself states
   const facts = [["Where", where(j) || (canEdit(j) && "Not stated")], ["Hours", says(HOURS) || (j.time !== "unknown" ? upper(j.time) : canEdit(j) && "Not stated")], ["Pay", payOf(j)], ["Length", says(LENGTH)],
-                 ["Posted", j.posted && upper(ago(j.posted))], ["Skills", j.tech.slice(0, 5).join(", ")], ["Found on", j.sources.filter(s => s !== "manual").map(upper).join(", ")]];
+                 ["Posted", j.posted && upper(ago(j.posted))], ["Apply by", soon(j.deadline) && deadline(j.deadline)], ["Skills", j.tech.slice(0, 5).join(", ")], ["Found on", j.sources.filter(s => s !== "manual").map(upper).join(", ")]];
   $("main").replaceChildren(...[
     el("button", {id: "back", onclick: () => document.body.classList.remove("reading")}, "Back to list"),
     field("h1", j, "title"), Object.assign(field("p", j, "company"), {id: "company"}),
     el("dl", {}, ...facts.filter(([k, v]) => v || j.edits[k.toLowerCase()]).map(([k, v]) => el("div", {}, el("dt", {textContent: k}),
-      ["Posted", "Found on"].includes(k) ? el("dd", {textContent: v}) : field("dd", j, k.toLowerCase(), v)))),
+      ["Posted", "Apply by", "Found on"].includes(k) ? el("dd", {textContent: v}) : field("dd", j, k.toLowerCase(), v)))),
     ...alerts.filter(Boolean).map(a => el("p", {className: "alert", textContent: a})),
     waiting ? el("p", {className: "wait", textContent: `${j.contact_on > j.applied_on ? "Last contact" : "You applied"} ${ago(lastWord(j))}. ` +
       (waited(j) >= GHOSTED ? "They probably won't answer." : due(j) ? "Send a short follow-up." : `Follow up in ${FOLLOW_UP - waited(j)} days if they don't answer.`)}) : null,

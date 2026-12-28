@@ -230,9 +230,15 @@ def no_city(job: Job) -> bool:
     return bool(words) and words <= {"romania", "ro"}
 
 
+def many_cities(job: Job) -> bool:
+    """freehire keeps one city of a job posted in several: if that one is in Romania, Cluj may be another."""
+    return (job.copies not in ("", "1") and work_mode(job) != "remote" and not CLUJ.search(norm(job.location))
+            and (job.region == "Romania" or bool(ROMANIA.search(norm(job.location)))))
+
+
 def eligibility(job: Job) -> str:
     """Can someone living in Romania take it? yes | restricted | unclear."""
-    if CLUJ.search(norm(job.location)) or no_city(job):
+    if CLUJ.search(norm(job.location)) or no_city(job) or many_cities(job):
         return "yes"
     if US_ONLY.search(norm(job.description)):
         return "restricted"
@@ -282,7 +288,7 @@ def drop_reason(job: Job) -> str:
         return FEE
     if not areas(job):
         return "it doesn't look like CS"
-    if place(job) != "Cluj-Napoca" and work_mode(job) != "remote" and not no_city(job):
+    if place(job) != "Cluj-Napoca" and work_mode(job) != "remote" and not no_city(job) and not many_cities(job):
         return ELSEWHERE
     return ""
 
@@ -318,5 +324,5 @@ def describe(job: Job) -> dict:
         "place": place(job), "mode": work_mode(job) or "unknown", "time": work_time(job) or "unknown",
         "areas": areas(job), "tech": [t for t, r in TECH.items() if r.search(text)],
         "langs": other_languages(job), "eligible": eligibility(job), "region": job.region,
-        "source": job.source, "posted": job.posted, "no_city": no_city(job) and work_mode(job) != "remote",
+        "source": job.source, "posted": job.posted, "deadline": job.deadline, "many_cities": many_cities(job), "no_city": no_city(job) and work_mode(job) != "remote",
     }

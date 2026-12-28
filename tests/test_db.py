@@ -1,4 +1,6 @@
 """When a job leaves the website."""
+import sqlite3
+import tempfile
 import unittest
 
 from jobscraper import db
@@ -43,6 +45,16 @@ class OpenJobs(unittest.TestCase):
         self.assertEqual(self.ids(), ["a", "b"])
         self.assertEqual(self.ids(oldest="2026-12-02"), [])  # but nothing stays unseen forever
         self.assertEqual(db.usual_count(self.con, "s"), 2)
+
+    def test_older_database_gets_the_new_columns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = sqlite3.connect(f"{tmp}/jobs.db")
+            old.execute(f"CREATE TABLE jobs (key TEXT PRIMARY KEY, {', '.join(c + ' TEXT' for c in db.COLS[:-2])}, first_seen TEXT, last_seen TEXT)")
+            old.close()
+            con = db.connect(f"{tmp}/jobs.db")
+            self.addCleanup(con.close)
+            db.upsert(con, Job("s", "a", "u", "a", deadline="2027-01-10", copies="3"), "2026-12-01")
+            self.assertEqual([(j.deadline, j.copies) for j, _ in db.open_jobs(con, "")], [("2027-01-10", "3")])
 
 
 if __name__ == "__main__":

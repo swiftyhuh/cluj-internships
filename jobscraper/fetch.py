@@ -65,14 +65,10 @@ class Browser:
         self.headless = headless
         self._pw = None
         self._ctx = None
+        self.ua = ""
 
     def __enter__(self):
         self._pw = sync_playwright().start()
-        # Headless Chrome says "HeadlessChrome" in its user agent and some sites (eJobs) block that;
-        # send the normal UA of the same Chrome version instead.
-        b = self._pw.chromium.launch(channel="chrome", headless=True)
-        self.ua = UA.replace("131.0", b.version)
-        b.close()
         return self
 
     def __exit__(self, *exc):
@@ -88,7 +84,13 @@ class Browser:
         self.headless = False
 
     def _context(self):
-        if not self._ctx:
+        if not self._ctx:  # not before a page needs it: freehire alone runs without Chrome
+            # Headless Chrome says "HeadlessChrome" in its user agent and some sites (eJobs) block that;
+            # send the normal UA of the same Chrome version instead.
+            if not self.ua:
+                b = self._pw.chromium.launch(channel="chrome", headless=True)
+                self.ua = UA.replace("131.0", b.version)
+                b.close()
             self._ctx = self._pw.chromium.launch_persistent_context(
                 str(PROFILE_DIR), channel="chrome", headless=self.headless, locale="en-US", user_agent=self.ua
             )

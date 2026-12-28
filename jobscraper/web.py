@@ -19,7 +19,7 @@ FONTS = {f"/fonts/{f.name}": f for f in PAGE.with_name("fonts").glob("*.woff2")}
 PORT = 8766
 HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 STATUSES = {"", "saved", "applied", "screen", "interview", "offer", "rejected", "ghosted", "dropped"}
-CLOSED = "its page says it's closed"
+CLOSED = "it's closed"
 EDITABLE = {"title", "company", "where", "hours", "length", "pay", "skills", "description"}
 
 _lock = Lock()

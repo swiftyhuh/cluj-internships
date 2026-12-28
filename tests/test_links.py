@@ -3,6 +3,7 @@ import unittest
 from unittest import mock
 
 from jobscraper import db, links
+from jobscraper.model import Job
 
 
 class Links(unittest.TestCase):
@@ -42,6 +43,21 @@ class Links(unittest.TestCase):
         with mock.patch.object(links, "closed", lambda url: (answers.get(url), url)):
             links.check(con, mock.Mock(), rows)
         self.assertEqual(db.closed_links(con), {"f:1", "li:1", "f:2"})  # B has another copy that is open
+
+    def test_copy_goes_when_freehire_says_the_company_closed_it(self):
+        con = db.connect(":memory:")
+        self.addCleanup(con.close)
+        for i, title in enumerate(("Planning Student", "Case Intern", "Again Intern", "Listed Intern")):
+            db.upsert(con, Job("freehire", str(i), "u", title, "Bosch Group"), "2026-12-19")
+        rows = [{"key": f"hipo:{i}", "url": "https://x.y", "title": t, "company": "Bosch Romania", "first_seen": seen} for i, (t, seen) in enumerate(
+            [("Planning Student", "2026-12-19T21:00:00"), ("Case Intern", "2026-12-19T21:00:00"), ("Again Intern", "2026-12-25T10:00:00"),
+             ("Listed Intern", "2026-12-19T21:00:00"), ("Unknown Intern", "2026-12-19T21:00:00")])]
+        rows.append({**rows[3], "key": "freehire:3"})
+        at = {"0": "2026-12-20T12:02:20Z", "1": None, "2": "2026-12-20T12:02:20Z", "3": "2026-12-20T12:02:20Z"}
+        with mock.patch.object(links, "get_json", lambda url, **_: {"data": {"closed_at": at[url[-1]]}}), \
+                mock.patch.object(links, "closed", lambda url: (False, url)):
+            links.check(con, mock.Mock(), rows)
+        self.assertEqual(db.closed_links(con), {"hipo:0"})  # 1 is open, 2 was posted again later, 3 is still on freehire
 
 
 if __name__ == "__main__":

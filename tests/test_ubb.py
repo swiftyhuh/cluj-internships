@@ -15,7 +15,7 @@ class Feed(unittest.TestCase):
             f"<item><title>{t}</title><link>https://x.y/{n}/</link><pubDate>{now}</pubDate><category>{c}</category>"
             f"<description>d</description></item>" for n, t, c in
             [(1, "Garmin Internship", "Anunțuri firme"), (2, "Workshop-ul de practică", "Studenti")]) + "</channel></rss>"
-        with mock.patch.object(ubb, "get_text", lambda url: feed):
+        with mock.patch.object(ubb, "get_text", lambda url: "" if "paged" in url else feed):
             jobs = ubb.fetch(None, None)
         self.assertEqual([(j.company, bool(classify(j))) for j in jobs], [("", True), ("UBB announcement", True)])
 

@@ -17,7 +17,8 @@ MAX_AGE_DAYS = 120  # offers are seasonal (posted Feb-Apr for the summer); older
 def fetch(_browser, _have) -> list[Job]:
     cutoff = (datetime.now() - timedelta(days=MAX_AGE_DAYS)).strftime("%Y-%m-%d")
     jobs = []
-    for it in BeautifulSoup(get_text(FEED) or "", "xml").select("item"):
+    # 10 posts a page: in March two pages are needed to reach MAX_AGE_DAYS
+    for it in [i for page in (FEED, FEED + "?paged=2") for i in BeautifulSoup(get_text(page) or "", "xml").select("item")]:
         offer = "anunturi firme" in [norm(c.text) for c in it.select("category")]
         posted = parsedate_to_datetime(it.pubDate.text).strftime("%Y-%m-%d") if it.pubDate else ""
         if posted and posted < cutoff:

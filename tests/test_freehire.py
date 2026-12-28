@@ -59,6 +59,30 @@ class Freehire(unittest.TestCase):
         self.assertEqual((classify(new)["eligible"], len(opened)), ("unclear", 1))
         self.assertEqual(classify(known)["eligible"], "restricted")  # the database keeps the longer text it already has
 
+    def test_quick_scan_goes_by_when_freehire_found_the_job(self):
+        asked = []
+
+        def api(url, params=None, **_):
+            asked.append(params)
+            return {"data": [], "meta": {"total": 0}}
+        with mock.patch.object(freehire, "get_json", api), mock.patch.object(freehire.config, "MAX_AGE_HOURS", 24):
+            freehire.fetch(None, None)
+        self.assertEqual({p["open_within_days"] for p in asked}, {1})
+        self.assertNotIn(1, [p.get("posted_within_days") for p in asked])
+
+    def test_hours_deadline_and_job_posted_in_several_cities(self):
+        intern = {**JOB, "title": "Java Intern", "location": "Craiova, Dolj, Romania", "hours_per_week_max": 16,
+                  "application_deadline": "2027-01-10", "reality": {"mass_posting_count": 2}}
+
+        def read(j):
+            with mock.patch.object(freehire, "get_json", lambda url, params=None, **_: {"data": [j], "meta": {"total": 1}} if params else {}):
+                return freehire.fetch(None, lambda key: False)[0]
+        row = classify(read(intern))
+        self.assertEqual((row["time"], row["deadline"], row["many_cities"], row["eligible"]), ("part-time", "2027-01-10", True, "yes"))
+        self.assertIsNone(classify(read({**intern, "reality": {"mass_posting_count": 1}})))  # only in Craiova
+        self.assertFalse(classify(read({**intern, "location": "Cluj-Napoca"}))["many_cities"])
+        self.assertIsNone(classify(read({**intern, "location": "Dublin", "countries": ["ie"]})))
+
 
 if __name__ == "__main__":
     unittest.main()

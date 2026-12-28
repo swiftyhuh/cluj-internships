@@ -23,6 +23,13 @@ def _region(j: dict) -> str:
     return ", ".join(countries) or ", ".join(REGION.get(r, r) for r in j.get("regions") or [])
 
 
+def _time(j: dict) -> str:
+    hours = j.get("hours_per_week_max") or j.get("hours_per_week_min")
+    if hours:
+        return "part-time" if hours <= 30 else "full-time"
+    return TIME.get((j.get("enrichment") or {}).get("employment_type"), "")
+
+
 def _query(params: dict) -> list[dict]:
     rows, offset = [], 0
     while offset < 10_000:  # API refuses offset + limit > 10000
@@ -39,7 +46,8 @@ def _query(params: dict) -> list[dict]:
 
 
 def fetch(_browser, have) -> list[Job]:
-    age = {"posted_within_days": math.ceil(config.MAX_AGE_HOURS / 24)} if config.MAX_AGE_HOURS else {}
+    # by when freehire first saw a job: a third of the internships are over a day old by then, so the posting date would lose them
+    age = {"open_within_days": math.ceil(config.MAX_AGE_HOURS / 24)} if config.MAX_AGE_HOURS else {}
     # Never exclude what freehire calls "stale": that includes jobs a month old and still open (Bosch Cluj, Dec 2026).
     # Everything in Cluj, tagged or not: freehire doesn't tag Bosch's "Working Student" jobs as internships.
     # Then its two intern tags (seniority and employment type), for Romania and remote. Romania again, because freehire
@@ -68,11 +76,12 @@ def fetch(_browser, have) -> list[Job]:
                 source="freehire", id=j["public_slug"],
                 url=j.get("apply_url") or f"https://freehire.me/jobs/{j['public_slug']}",  # forwards to the real posting
                 title=j["title"], company=j.get("company", ""), location=j.get("location", ""),
-                mode=MODE.get(j.get("work_mode"), ""), time=TIME.get(e.get("employment_type"), ""),
+                mode=MODE.get(j.get("work_mode"), ""), time=_time(j),
                 level="internship" if "intern" in (e.get("seniority"), j.get("experience_level"))
                 or e.get("employment_type") == "internship" else "",
                 region=_region(j),
                 posted=_day(j.get("posted_at")), description=_plain(j.get("description")),
+                deadline=_day(j.get("application_deadline")), copies=str((j.get("reality") or {}).get("mass_posting_count") or ""),
             )
             if params not in by_word or is_internship(job):
                 jobs[job.id] = job

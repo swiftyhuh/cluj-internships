@@ -41,6 +41,7 @@ WATCHED = {  # source name: (company in Cluj, page)
     "qubiz": ("Qubiz", "https://qubiz.com/careers"),
     "sectorlabs": ("Sector Labs", "https://www.sectorlabs.ro/jobs"),
     "fundmore": ("FundMore", "https://fundmore.ai/careers"),
+    "globant": ("Globant", "https://pregatitpentrumaine.ro/"),  # its student programme, a few rounds a year
     "arobs": ("Arobs", "https://arobs.com/careers-at-arobs/arobs-junior-academy-internship/"),
     "computacenter": ("Computacenter", "https://careers.computacenter.com/ro/early-careers-internship"),
     "webgurus": ("WebGurus", "https://webgurus.io/careers/"),
