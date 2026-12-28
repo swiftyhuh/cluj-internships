@@ -72,14 +72,14 @@
   #list h2 { margin:0; padding:18px 14px 8px; font-size:13.5px; font-weight:600; color:var(--soft); }
   #list h2 span { margin-left:7px; font-weight:400; font-variant-numeric:tabular-nums; }
   #list h2.act { color:var(--accent); }
-  .job { position:relative; padding:11px 14px 12px; border-radius:12px; cursor:pointer; content-visibility:auto; contain-intrinsic-size:auto 66px; }  /* "Everything" has 1700: only draw what's in view */
+  .job { position:relative; padding:11px 14px 12px; border-radius:12px; cursor:pointer; }
   .job b { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:15.5px; font-weight:600; line-height:1.32; margin-bottom:2px; }
   .job b, .job.page div { padding-right:48px; }
   .job div { color:var(--soft); font-size:14px; line-height:1.4; }
   .job .age { position:absolute; right:14px; top:12px; color:var(--soft); font-size:14px; font-variant-numeric:tabular-nums; }
   .job .fits, .job b.star::before { color:var(--green); } .job b.star::before { content:"★ "; }
   .job .like { width:max-content; color:var(--accent); } .job .like:hover { color:#dcc2ff; } .job.other { margin-left:22px; }
-  .job.page { padding:8px 14px 9px; contain-intrinsic-size:auto 38px; } .job.page :is(b, div) { display:inline; } .job.page b { padding:0; margin-right:12px; }
+  .job.page { padding:8px 14px 9px; } .job.page :is(b, div) { display:inline; } .job.page b { padding:0; margin-right:12px; }
   .job:hover { background:var(--panel); }
   .job[aria-selected=true] { background:#232830; box-shadow:var(--lit), 0 3px 0 #08090b; }
   .job[aria-selected=true] :is(div:not(.fits), .age) { color:#b4bdc9; }
@@ -458,7 +458,7 @@ function rowOf(j) {
     j.asks.length ? el("div", {className: "fits", textContent: `Asks for ${and(j.asks)}`})
       : null];
 }
-// "Everything" has 1700 rows: one is made again only when its job or the order changed.
+// A row is made again only when its job or the order changed.
 function rowFor(j) {
   if (j.drawn === sort) return j.row;
   j.drawn = sort;
@@ -466,13 +466,15 @@ function rowFor(j) {
   j.row.ariaLabel = [pick(j) && "Worth applying", texts(j, "title"), texts(j, "company"), texts(j, "where"), j.asks.length && `asks for ${and(j.asks)}`, j.section].filter(Boolean).join(", ");  // Chrome gives rows out of view no name of their own
   return j.row;
 }
-// Made ahead while nothing else happens, so the first look at "Everything" is quick too.
-function drawAhead(all) {
-  requestIdleCallback(idle => {
-    while (all.length && idle.timeRemaining() > 3) rowFor(all.pop());
-    if (all.length) drawAhead(all);
-  });
+// "Everything" has 1700 rows and you see 8: only the first ones are in the page, and more come before you reach the end.
+const FIRST = 20;
+let drawTo = () => {};
+function moreRows(room, count) {  // when less than this many pixels are left below
+  const list = $("#list");
+  if (list.clientHeight && list.scrollHeight - list.scrollTop - list.clientHeight < room) drawTo(list.querySelectorAll(".job").length + count);
 }
+$("#list").addEventListener("scroll", () => moreRows(1500, 100), {passive: true});
+addEventListener("resize", () => moreRows(100, 40));
 function render() {
   const inView = base();
   const finding = view <= tab("For me"), all = inView.filter(passes).sort(SORTS[sort][1]);
@@ -492,21 +494,29 @@ function render() {
   $("#list [aria-selected=true]")?.setAttribute("aria-selected", "false");  // the rows are used again
   drawOwn();
   const list = [], sizes = Object.groupBy([...groups.keys()], j => j.section);
-  let part;
-  for (const j of shown) {
-    const others = groups.get(j);
-    if (sort === "best" && others && j.section !== part) list.push(el("h2", {role: "presentation", className: j.section === NUDGE ? "act" : ""}, part = j.section, el("span", {textContent: sizes[part].length})));
-    const row = rowFor(j);
-    row.querySelector(".like")?.remove();
-    row.classList.toggle("other", !others);
-    if (others?.length) row.append(el("div", {className: "like", onclick: e => { e.stopPropagation(); select(j); spreadOut(); }}, spread.has(j.key) ? `hide the ${others.length} like it` : `and ${others.length} more like it`, el("kbd", {ariaHidden: "true", textContent: "X"})));
-    list.push(row);
-  }
+  let part, drawn = 0;
+  const rowsTo = end => {  // the rows from the last drawn one to this one
+    for (const j of shown.slice(drawn, end)) {
+      const others = groups.get(j);
+      if (sort === "best" && others && j.section !== part) list.push(el("h2", {role: "presentation", className: j.section === NUDGE ? "act" : ""}, part = j.section, el("span", {textContent: sizes[part].length})));
+      const row = rowFor(j);
+      row.querySelector(".like")?.remove();
+      row.classList.toggle("other", !others);
+      if (others?.length) row.append(el("div", {className: "like", onclick: e => { e.stopPropagation(); select(j); spreadOut(); }}, spread.has(j.key) ? `hide the ${others.length} like it` : `and ${others.length} more like it`, el("kbd", {ariaHidden: "true", textContent: "X"})));
+      row.ariaPosInSet = ++drawn;
+      row.ariaSetSize = shown.length;
+      list.push(row);
+    }
+    return list.splice(0);
+  };
+  drawTo = end => { if (drawn < Math.min(end, shown.length)) $("#list").append(...rowsTo(end)); };
+  list.push(...rowsTo(Math.max(FIRST, shown.indexOf(current) + 20)));
   if (!list.length) list.push(!jobs.length ? noJobs() : rest.length ? el("p", {className: "empty", textContent: "No job here is sure to fit. The ones below may, if you check them first."}) : el("p", {className: "empty"}, inView.length ? "Nothing matches your search and filters. " : empty() || "Nothing here. The next scan may find some.",
                                  inView.length ? el("button", {textContent: "Clear them", onclick: () => { for (const k in picked) delete picked[k]; $("#q").value = ""; renderFilters(); render(); toList(); }}) : null));
   const from = byMouse && places();
   $("#list").replaceChildren(...list);
   select(shown.includes(current) ? current : firstOf.get(current) || shown[0] || null);
+  moreRows(100, 40);  // a very tall screen
   if (from) glide(from);
 }
 
@@ -705,6 +715,7 @@ function select(j, open) {
   if (open) document.body.classList.add("reading");
   $("#panel").hidden = !j;
   if (!j) { document.body.classList.remove("reading"); return $("main").replaceChildren(); }
+  drawTo(shown.indexOf(j) + 20);
   j.row.setAttribute("aria-selected", "true");
   j.row.scrollIntoView({block: "nearest"});
   $("#list").setAttribute("aria-activedescendant", j.row.id);
@@ -904,6 +915,7 @@ function takeBack() {
 function go(i, atOnce) {
   const side = Math.sign(i - view);
   closeSetup();
+  $("#list").scrollTop = 0;  // now, while nothing has changed: later the browser would have to lay out everything once more
   spot[view] = current;
   view = i;
   picked = kept[+["Saved", "Applications", "Deleted"].includes(VIEWS[i][0])];
@@ -912,8 +924,6 @@ function go(i, atOnce) {
   document.body.classList.remove("reading");
   renderFilters();
   render();
-  $("#list").scrollTop = 0;
-  current?.row.scrollIntoView({block: "nearest"});
   $("#list").focus({preventScroll: true});
   if (side && !atOnce) slideIn(side);
 }
@@ -1159,7 +1169,7 @@ newVisit();
 renderFilters();  // the sentence, before the jobs are here
 view = VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : 0;
 drawTabs(JSON.parse(localStorage.getItem("counts")) || []);
-load().then(() => { go(VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : start(), true); if (!settings.asked) openSetup(); drawAhead(jobs.filter(VIEWS[tab("Everything")][1])); watchScan(); })
+load().then(() => { go(VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : start(), true); if (!settings.asked) openSetup(); watchScan(); })
       .catch(() => $("#list").replaceChildren(el("p", {className: "empty", textContent: "Couldn't load your internships. Restart the site and refresh this page."})));
 </script>
 </body>

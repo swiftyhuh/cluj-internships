@@ -19,6 +19,7 @@ def connect(path: str) -> sqlite3.Connection:
         " first_seen TEXT, last_seen TEXT)"
     )
     con.execute("CREATE TABLE IF NOT EXISTS sorted (key TEXT PRIMARY KEY, mark TEXT, result TEXT)")
+    con.execute("CREATE INDEX IF NOT EXISTS jobs_seen ON jobs (last_seen, source)")  # is there anything new? asked on every load
     # complete = the scan covered everything the site lists, so a job it didn't return is probably closed
     con.execute("CREATE TABLE IF NOT EXISTS runs (source TEXT, started TEXT, saved INTEGER, complete INTEGER,"
                 " warning TEXT, PRIMARY KEY (source, started))")
@@ -63,9 +64,9 @@ def record_run(con: sqlite3.Connection, source: str, started: str, saved: int, c
     con.commit()
 
 
-def sorted_before(con: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+def sorted_before(con: sqlite3.Connection, prefix: str) -> dict[str, tuple[str, str]]:
     """Job key -> (mark, result) of the last time it was sorted, see web.py."""
-    return {r["key"]: (r["mark"], r["result"]) for r in con.execute("SELECT * FROM sorted")}
+    return {r["key"]: (r["mark"], r["result"]) for r in con.execute("SELECT * FROM sorted WHERE key >= ? AND key < ?", (prefix, prefix + "\uffff"))}
 
 
 def remember_sorted(con: sqlite3.Connection, results: list[tuple[str, str, str]]) -> None:
@@ -86,12 +87,17 @@ def usual_count(con: sqlite3.Connection, source: str) -> int:
     return row[0] if row else con.execute("SELECT COUNT(*) FROM jobs WHERE source = ?", (source,)).fetchone()[0]
 
 
-def open_jobs(con: sqlite3.Connection, oldest: str) -> list[tuple[Job, str]]:
-    """Jobs not missed by both of their source's last two complete scans, and seen since `oldest`."""
-    rows = con.execute(
+def each_open_job(con: sqlite3.Connection, oldest: str):
+    """Jobs not missed by both of their source's last two complete scans, and seen since `oldest`. One at a time: their texts together
+    are 100 MB."""
+    for r in con.execute(
         "SELECT * FROM jobs WHERE last_seen >= ? AND last_seen >= COALESCE((SELECT started FROM runs"
-        " WHERE source = jobs.source AND complete ORDER BY started DESC LIMIT 1 OFFSET 1), '')", (oldest,)).fetchall()
-    return [(_job(r), r["first_seen"]) for r in rows]
+        " WHERE source = jobs.source AND complete ORDER BY started DESC LIMIT 1 OFFSET 1), '')", (oldest,)):
+        yield _job(r), r["first_seen"]
+
+
+def open_jobs(con: sqlite3.Connection, oldest: str) -> list[tuple[Job, str]]:
+    return list(each_open_job(con, oldest))
 
 
 def record_link(con: sqlite3.Connection, key: str, closed: bool, now: str, pay: str = "") -> None:

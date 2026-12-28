@@ -220,6 +220,34 @@ class Texts(Site):
         self.assertEqual(self.page.evaluate("async () => (await fetch('/api/text?key=nothing')).status"), 404)
 
 
+class LongList(Site):
+    def test_rows_come_as_you_scroll_or_walk_down(self):
+        now = datetime.now().isoformat(timespec="seconds")
+        for n in range(300):
+            db.upsert(self.con, Job("s", str(n), f"https://x.y/{n}", "Java Intern", f"Acme {n:03}", "Cluj-Napoca", posted=now[:10]), now)
+        self.answered()
+        page, rows = self.page, self.page.locator("#list .job")
+        page.goto(self.url + "#2")
+        expect(page.locator("#count")).to_have_text("300 for me")
+        self.assertLess(rows.count(), 60)
+        for _ in range(70):
+            page.keyboard.press("ArrowDown")
+        expect(page.locator("#list [aria-selected=true]")).to_be_in_viewport()
+        self.assertEqual(page.evaluate("shown.indexOf(current)"), 70)
+        for _ in range(12):
+            page.evaluate("$('#list').scrollTop = 1e6")
+            page.wait_for_timeout(50)
+        expect(rows).to_have_count(300)
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('#list .job')].every((row, i) => row === shown[i].row)"), True)
+        page.set_viewport_size({"width": 1280, "height": 4000})
+        page.keyboard.press("1")
+        page.keyboard.press("3")
+        self.assertGreater(page.evaluate("$('#list').scrollHeight - $('#list').clientHeight"), 0)  # something to scroll, even here
+        page.set_viewport_size({"width": 1280, "height": 720})
+        page.keyboard.press("2")  # back where you were
+        expect(page.locator("#list [aria-selected=true]")).to_be_in_viewport()
+
+
 class ForMe(Site):
     def test_only_sure_jobs_count_and_the_rest_is_one_key_away(self):
         now = datetime.now().isoformat(timespec="seconds")

@@ -46,19 +46,19 @@ def sort_job(job: Job) -> tuple:
     return why, look, describe(job) if look or why in ("", UNPAID) else None
 
 
-def sort_jobs(con: sqlite3.Connection, jobs: list[tuple[Job, str]]):
-    """Yields (job, first seen, *sort_job). Reading every text takes 10 seconds, 30 on battery, so each result is kept in the
+def sort_jobs(con: sqlite3.Connection, jobs, sort, prefix: str = ""):
+    """Yields (job, first seen, what sort says). Reading every text takes 10 seconds, 30 on battery, so each result is kept in the
     database, marked with the job's fields and the rules: only what changed is worked out again."""
-    known, fresh = db.sorted_before(con), []
+    known, fresh = db.sorted_before(con, prefix), []
     for job, seen in jobs:
         mark = blake2b("\0".join(astuple(job)).encode(errors="replace"), digest_size=16, key=RULES).hexdigest()
-        old = known.get(job.key)
+        old = known.get(prefix + job.key)
         if old and old[0] == mark:
-            yield job, seen, *json.loads(old[1])
+            yield job, seen, json.loads(old[1])
             continue
-        result = sort_job(job)
-        fresh.append((job.key, mark, json.dumps(result, ensure_ascii=False)))
-        yield job, seen, *result
+        result = sort(job)
+        fresh.append((prefix + job.key, mark, json.dumps(result, ensure_ascii=False)))
+        yield job, seen, result
     if fresh:
         db.remember_sorted(con, fresh)
 
@@ -74,7 +74,7 @@ def open_rows(con: sqlite3.Connection) -> list[dict]:
         if _open[0] != stamp:
             oldest = (datetime.now() - timedelta(days=config.REPORT_DAYS)).isoformat(timespec="seconds")
             closed, pays, rows = db.closed_links(con), db.page_pay(con), []
-            for job, seen, why, look, labels in sort_jobs(con, db.open_jobs(con, oldest)):
+            for job, seen, (why, look, labels) in sort_jobs(con, db.each_open_job(con, oldest), sort_job):
                 pay = pays.get(job.key, "")
                 if pay == "Unpaid" and not why:  # its text doesn't say so, its page does
                     why, look = UNPAID, True
@@ -126,8 +126,11 @@ def all_rows(con: sqlite3.Connection) -> list[dict]:
     rows = [r for r in open_rows(con) if not hidden(r["company"], names)]
     still_open = {r["key"] for r in rows if r.get("left_out") != CLOSED}
     pays = db.page_pay(con)
-    tracked = [{**describe(job), "key": job.key, "first_seen": seen, "description": job.description, "page_pay": pays.get(job.key, ""), **t, "tracked": True,
-                "closed": job.source != "manual" and job.key not in still_open} for job, seen, t in db.tracked_jobs(con)]
+    found = db.tracked_jobs(con)
+    yours = {job.key: t for job, _, t in found}
+    tracked = [{**labels, "key": job.key, "first_seen": seen, "description": job.description, "page_pay": pays.get(job.key, ""), **yours[job.key], "tracked": True,
+                "closed": job.source != "manual" and job.key not in still_open}
+               for job, seen, labels in sort_jobs(con, [f[:2] for f in found], describe, "tracked:")]
     return build_rows(rows, tracked)
 
 
