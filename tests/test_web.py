@@ -43,6 +43,21 @@ class Web(unittest.TestCase):
         db.upsert(self.con, Job(source, id, "https://x.y/" + id, title, company, location, **kw), when or self.now)
         self.con.commit()
 
+    def test_only_changed_jobs_are_sorted_again(self):
+        self.job("1"), self.job("2", title="Finance Intern", location="Paris"), self.job("3", title="Web Intern", description="Unpaid.")
+
+        def start(rules=web.RULES):
+            """What a freshly started website shows, and how many jobs it had to sort for it."""
+            with mock.patch.object(web, "_open", (None, [])), mock.patch.object(web, "RULES", rules), mock.patch.object(web, "sort_job", wraps=web.sort_job) as sort:
+                return web.open_rows(self.con), sort.call_count
+        first, n = start()
+        self.assertEqual((len(first), n), (2, 3))
+        self.assertEqual(start(), (first, 0))
+        self.job("1", title="Java Trainee")
+        rows, n = start()
+        self.assertEqual(([r["title"] for r in rows], n), (["Java Trainee", "Web Intern"], 1))
+        self.assertEqual(start(b"other rules"), (rows, 3))  # classify.py changed
+
     def test_same_job_on_two_sites_shows_once_with_the_useful_copy(self):
         self.job("1", location="Berlin", mode="remote")
         self.job("2", source="t", time="part-time")

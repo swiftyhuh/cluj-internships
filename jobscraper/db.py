@@ -18,6 +18,7 @@ def connect(path: str) -> sqlite3.Connection:
         f"CREATE TABLE IF NOT EXISTS jobs (key TEXT PRIMARY KEY, {', '.join(c + ' TEXT' for c in COLS)},"
         " first_seen TEXT, last_seen TEXT)"
     )
+    con.execute("CREATE TABLE IF NOT EXISTS sorted (key TEXT PRIMARY KEY, mark TEXT, result TEXT)")
     # complete = the scan covered everything the site lists, so a job it didn't return is probably closed
     con.execute("CREATE TABLE IF NOT EXISTS runs (source TEXT, started TEXT, saved INTEGER, complete INTEGER,"
                 " warning TEXT, PRIMARY KEY (source, started))")
@@ -60,6 +61,19 @@ def record_run(con: sqlite3.Connection, source: str, started: str, saved: int, c
                warning: str = "") -> None:
     con.execute("INSERT OR REPLACE INTO runs VALUES (?, ?, ?, ?, ?)", (source, started, saved, complete, warning))
     con.commit()
+
+
+def sorted_before(con: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """Job key -> (mark, result) of the last time it was sorted, see web.py."""
+    return {r["key"]: (r["mark"], r["result"]) for r in con.execute("SELECT * FROM sorted")}
+
+
+def remember_sorted(con: sqlite3.Connection, results: list[tuple[str, str, str]]) -> None:
+    try:
+        con.executemany("INSERT OR REPLACE INTO sorted VALUES (?, ?, ?)", results)
+        con.commit()
+    except sqlite3.OperationalError:  # read-only, or a scan is writing: they are only worked out again next time
+        con.rollback()
 
 
 def last_run(con: sqlite3.Connection, source: str) -> str:

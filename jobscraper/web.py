@@ -9,13 +9,15 @@ import subprocess
 import sys
 import time
 import webbrowser
+from dataclasses import astuple
 from datetime import date, datetime, timedelta
+from hashlib import blake2b
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from urllib.parse import unquote
 
-from . import config, db, schedule, settings
+from . import classify, config, db, schedule, settings
 from .classify import HIDDEN, UNPAID, describe, drop_reason, hidden, norm, worth_a_look
 from .model import Job
 from .sources import SOURCES
@@ -34,8 +36,35 @@ _lock = Lock()
 _open: tuple = (None, [])
 
 
+RULES = blake2b(Path(classify.__file__).read_bytes(), digest_size=16).digest()
+
+
+def sort_job(job: Job) -> tuple:
+    """Why we don't want it ('' if we do), if it's worth a look anyway, and its labels when either may show it."""
+    why = drop_reason(job)
+    look = bool(why) and worth_a_look(job)
+    return why, look, describe(job) if look or why in ("", UNPAID) else None
+
+
+def sort_jobs(con: sqlite3.Connection, jobs: list[tuple[Job, str]]):
+    """Yields (job, first seen, *sort_job). Reading every text takes 10 seconds, 30 on battery, so each result is kept in the
+    database, marked with the job's fields and the rules: only what changed is worked out again."""
+    known, fresh = db.sorted_before(con), []
+    for job, seen in jobs:
+        mark = blake2b("\0".join(astuple(job)).encode(errors="replace"), digest_size=16, key=RULES).hexdigest()
+        old = known.get(job.key)
+        if old and old[0] == mark:
+            yield job, seen, *json.loads(old[1])
+            continue
+        result = sort_job(job)
+        fresh.append((job.key, mark, json.dumps(result, ensure_ascii=False)))
+        yield job, seen, *result
+    if fresh:
+        db.remember_sorted(con, fresh)
+
+
 def open_rows(con: sqlite3.Connection) -> list[dict]:
-    """Every wanted internship still open, plus those we left out but the user may check (left_out = why). Classifying takes a few seconds, so keep it until a scan changes the jobs."""
+    """Every wanted internship still open, plus those we left out but the user may check (left_out = why). Kept until a scan changes the jobs."""
     global _open
     with _lock:
         stamp = (*con.execute("SELECT MAX(last_seen), COUNT(*) FROM jobs WHERE source <> 'manual'").fetchone(),
@@ -45,12 +74,11 @@ def open_rows(con: sqlite3.Connection) -> list[dict]:
         if _open[0] != stamp:
             oldest = (datetime.now() - timedelta(days=config.REPORT_DAYS)).isoformat(timespec="seconds")
             closed, rows = db.closed_links(con), []
-            for job, seen in db.open_jobs(con, oldest):
-                why = drop_reason(job)
+            for job, seen, why, look, labels in sort_jobs(con, db.open_jobs(con, oldest)):
                 if job.key in closed and why in ("", UNPAID):  # the user may allow unpaid ones
                     why = CLOSED
-                if why in ("", CLOSED) or worth_a_look(job):
-                    rows.append({**describe(job), "key": job.key, "first_seen": seen, "description": job.description,
+                if why in ("", CLOSED) or look:
+                    rows.append({**labels, "key": job.key, "first_seen": seen, "description": job.description,
                                  **({"left_out": why} if why else {})})
             _open = stamp, rows
         return _open[1]
