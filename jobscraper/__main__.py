@@ -1,0 +1,99 @@
+import argparse
+import fcntl
+import os
+import subprocess
+import sys
+import traceback
+from datetime import datetime, timedelta
+
+from . import config, db, links, web
+from .fetch import Browser, login
+from .sources import PARTIAL, SOURCES
+
+EXAMPLES = """examples:
+  internships                                     open the website, from any folder (same as: python -m jobscraper web)
+  internships --scan                              and look for jobs posted in the last 24 hours
+  internships --scan 72                           the last 3 days
+  uv run python -m jobscraper                     scrape everything
+  uv run python -m jobscraper --hours 24          only postings from the last 24 hours
+  uv run python -m jobscraper freehire ejobs      only these sources
+  uv run python -m jobscraper --show              watch the browser while it scrapes
+  uv run python -m jobscraper links               only check that the jobs you could take are still open
+  uv run python -m jobscraper login               open the browser profile to sign in to job sites by hand"""
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="python -m jobscraper", epilog=EXAMPLES,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("targets", nargs="*", metavar="source|web|login|links",
+                    help=f"sources to scrape (default: all): {', '.join(SOURCES)}")
+    ap.add_argument("--hours", type=int, metavar="N", help="only postings from the last N hours")
+    ap.add_argument("--show", action="store_true", help="show the browser window while scraping")
+    ap.add_argument("--scan", type=int, nargs="?", const=24, metavar="N",
+                    help="with web: also scan for postings from the last N hours (default 24)")
+    args = ap.parse_args()
+
+    if args.targets == ["login"]:
+        return login(config.LOGIN_URLS)
+    if args.scan is not None and (args.targets != ["web"] or args.scan < 1):
+        ap.error("--scan goes with web and needs at least 1 hour")
+    if args.targets == ["web"]:
+        scan = args.scan and subprocess.Popen([sys.executable, "-u", "-m", "jobscraper", "--hours", str(args.scan)])
+        web.serve()
+        if scan:  # the site was already open in another window: stay until the scan is done
+            scan.wait()
+        return
+    bad = [t for t in args.targets if t not in SOURCES and args.targets != ["links"]]
+    if bad:
+        ap.error(f"unknown source {bad}; sources are: {', '.join(SOURCES)}")
+    if args.hours is not None and args.hours < 1:
+        ap.error("--hours must be at least 1")
+    config.MAX_AGE_HOURS = args.hours
+
+    lock = os.open(config.ROOT, os.O_RDONLY)  # held until we exit; two scans can't share the browser profile
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("Another scan is running. Its jobs will show on the website; try again when it's done.")
+
+    con = db.connect(str(config.DB_PATH))
+    now = datetime.now()
+    run_started = now.isoformat(timespec="seconds")
+    warnings = []
+    with Browser(headless=config.HEADLESS and not args.show) as browser:
+        for name in [] if args.targets == ["links"] else args.targets or SOURCES:
+            print(f"[{name}]")
+            if name == "linkedin" and db.last_run(con, name) > (now - timedelta(hours=20)).isoformat():
+                print("    linkedin: already ran today; skipped to protect your account")
+                continue
+            usual, saved, failed = db.usual_count(con, name), 0, True
+            db.record_run(con, name, run_started, 0, False)
+            try:  # sources return a list or yield jobs one by one; either way each job is saved as it comes
+                for job in SOURCES[name](browser, lambda key: db.has_description(con, key)):
+                    db.upsert(con, job, run_started)
+                    con.commit()  # per job: never hold the write lock while a slow source waits on a site
+                    saved += 1
+                failed = False
+            except Exception:  # one broken site must not stop the others; the traceback says what changed
+                traceback.print_exc()
+            # far fewer postings than usual = the site blocked us or changed, not that its jobs closed
+            # (a site with a handful of jobs can halve in a day, so there only zero is suspicious)
+            low = not args.hours and usual and saved < (1 if name in PARTIAL or usual < 10 else usual / 2)
+            warning = f"{name}: {'failed' if failed else 'looks broken'}, only {saved} postings" if failed or low else ""
+            warnings += [warning] if warning else []
+            db.record_run(con, name, run_started, saved,
+                          not (failed or low or args.hours or name in PARTIAL), warning)
+            print(f"[{name}] {saved} postings saved")
+        if not args.targets or args.targets == ["links"]:
+            tracked = {job.key for job, _, t in db.tracked_jobs(con) if t["status"] or t["deleted"]}
+            links.check(con, browser, [r for r in web.open_rows(con) if r["eligible"] != "restricted" and r["key"] not in tracked
+                                       and r.get("left_out") in (None, web.CLOSED)])
+
+    new = [r for r in web.open_rows(con) if r["first_seen"] >= run_started and "left_out" not in r and r["eligible"] != "restricted"]
+    print(f"{len(new)} new internships you could take. See them: uv run python -m jobscraper web")
+    for w in warnings:
+        print(f"! {w}")
+
+
+if __name__ == "__main__":
+    main()

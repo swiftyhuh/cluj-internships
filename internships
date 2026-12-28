@@ -1,0 +1,3 @@
+#!/bin/sh
+# Opens the website from any folder; ~/.local/bin/internships links here. --scan [hours] also scans.
+cd "$(dirname "$(readlink -f "$0")")" && exec uv run python -u -m jobscraper web "$@"

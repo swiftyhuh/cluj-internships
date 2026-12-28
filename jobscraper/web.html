@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Internships</title>
+<style>
+  /* Dark and tactile: whatever you can press looks raised and sinks when pressed. Purple = the main action,
+     green = part-time, best matches and the phrases worth reading. Nothing else is coloured. */
+  @font-face { font-family:Onest; src:url(/fonts/onest-latin.woff2) format("woff2"); font-weight:400 800; }
+  @font-face { font-family:Onest; src:url(/fonts/onest-latin-ext.woff2) format("woff2"); font-weight:400 800;
+               unicode-range:U+0100-02BA, U+0304, U+0308, U+0329, U+1E00-1EFF, U+20A0-20AB; }
+  :root { color-scheme:dark; --bg:#0f1114; --panel:#181b20; --key:#2b3038; --ink:#eef1f5; --text:#c8ced8; --soft:#959eab; --accent:#bf8cff; --accent-edge:#7446b8; --green:#5fe0a0; --alert:#ff9d8a;
+          --lit:inset 0 1px 0 #ffffff1f; --ease-out:cubic-bezier(.23, 1, .32, 1); }
+  * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:#343a44 transparent; }
+  ::selection { background:var(--accent); color:#1c0b33; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--ink); caret-color:var(--accent); accent-color:var(--accent); font:15px/1.45 Onest, "Liberation Sans", Arial, sans-serif;
+         display:grid; grid-template:auto minmax(0, 1fr) / minmax(340px, 460px) minmax(0, 1fr); gap:0 22px; padding:0 22px 22px; }
+  button, input, select, textarea { font:inherit; color:inherit; }
+  button { cursor:pointer; border:0; background:none; }
+  input, select, textarea { background:#0f1114; border:1px solid #343a44; border-radius:9px; padding:8px 11px; }
+  :is(input, select, textarea):hover { border-color:#4d5563; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  ::placeholder { color:var(--soft); opacity:1; }
+  .soft { color:var(--soft); }
+  .alert { color:var(--alert); }
+
+  header { grid-column:1 / -1; display:flex; justify-content:space-between; align-items:center; gap:14px; padding:16px 0; }
+  nav { display:flex; background:var(--panel); border-radius:12px; padding:4px; }
+  nav button { padding:7px 13px; border-radius:9px; color:var(--soft); font-weight:500; white-space:nowrap; }
+  nav button span { margin-left:7px; font-size:13px; font-variant-numeric:tabular-nums; }
+  nav button:hover { color:var(--ink); }
+  nav svg { vertical-align:-3px; }
+  nav button[aria-current] { background:var(--key); color:var(--ink); box-shadow:var(--lit), 0 2px 0 #090a0c; }
+  #q { flex:0 1 270px; min-width:110px; background:var(--panel); border-color:transparent; border-radius:12px; padding:10px 14px; }
+  #trouble { grid-column:1 / -1; margin:0 0 12px; }
+  #trouble:empty { display:none; }
+
+  #left { display:flex; flex-direction:column; min-height:0; position:relative; overflow-x:clip; }
+  #sort { position:absolute; top:-3px; right:10px; color:var(--soft); font-size:14px; }
+  #sort select { background:none; border-color:transparent; color:var(--ink); padding:3px 4px; }
+  /* drawn inside the page, not by the system: only then can Backspace close an open box */
+  :is(#sort, #filters) select, :is(#sort, #filters) select::picker(select) { appearance:base-select; }
+  :is(#sort, #filters) select { white-space:nowrap; overflow:hidden; }
+  :is(#sort, #filters) select::picker-icon { color:var(--soft); }
+  :is(#sort, #filters) select::picker(select) { background:var(--panel); border:1px solid #343a44; border-radius:12px; padding:4px; margin:4px 0; box-shadow:0 12px 32px #0009; }
+  :is(#sort, #filters) option { padding:6px 10px; border-radius:8px; color:var(--ink); font-size:14px; }
+  :is(#sort, #filters) option:is(:hover, :focus) { background:var(--key); outline:none; }
+  :is(#sort, #filters) option::checkmark { color:var(--accent); }
+  details { padding:0 14px 4px; }
+  summary { cursor:pointer; color:var(--soft); list-style:none; width:max-content; font-size:14px; }
+  summary::-webkit-details-marker { display:none; }
+  summary:hover { color:var(--ink); }
+  #filters { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0 8px; }
+  #filters select { width:100%; background:var(--panel); padding:7px 9px; }
+  #filters select.on { border-color:var(--accent); }
+  #list { flex:1; overflow:auto; outline:none; padding-bottom:12px; mask:linear-gradient(#000 calc(100% - 28px), transparent); }
+  #list h2 { margin:0; padding:18px 14px 8px; font-size:13.5px; font-weight:600; color:var(--soft); }
+  #list h2.part { color:var(--green); }
+  .job { position:relative; padding:11px 14px 12px; border-radius:12px; cursor:pointer; content-visibility:auto; contain-intrinsic-size:auto 66px; }  /* "Everything" has 1700: only draw what's in view */
+  .job b { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:15.5px; font-weight:600; line-height:1.32; margin-bottom:2px; }
+  .job div { display:flex; justify-content:space-between; gap:14px; color:var(--soft); font-size:14px; }
+  .job div > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .job div > span:last-child { flex:none; font-variant-numeric:tabular-nums; }
+  /* A bookmark hanging over the card's top edge, pulled out further on the open job. Green: best match. Grey: you can apply. */
+  .job i { position:absolute; top:0; right:16px; width:13px; height:21px; background:linear-gradient(#2f9466, var(--green) 7px); clip-path:polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 5px), 0 100%); }
+  .job[aria-selected=true] i { height:27px; }
+  .job i.open { background:linear-gradient(#59616d, #a3acb9 7px); }
+  .job i.star { width:18px; height:28px; padding-top:4px; color:#0c3a25; font-size:12px; font-style:normal; line-height:1.4; text-align:center; }
+  .job[aria-selected=true] i.star { height:34px; padding-top:8px; }
+  .job:has(i) b { padding-right:28px; }
+  .job:hover { background:var(--panel); }
+  .job[aria-selected=true] { background:#232830; box-shadow:var(--lit), 0 3px 0 #08090b; }
+  .job[aria-selected=true] div { color:#b4bdc9; }
+  .can { cursor:text; } main .can:hover { text-decoration:underline dotted #5b6472; text-underline-offset:4px; } main #text.can:hover { text-decoration:none; }
+  [contenteditable] { outline:2px solid var(--accent); outline-offset:4px; border-radius:3px; cursor:text; } .job b[contenteditable] { display:block; }
+  .empty { padding:24px 14px; color:var(--soft); }
+  footer { padding:10px 14px 0; font-size:13px; }
+  footer p { margin:0; }
+
+  #panel { background:var(--panel); border-radius:18px; overflow:hidden; min-height:0; }
+  main { height:100%; overflow:auto; padding:34px 44px 60px; }
+  main > * { max-width:68ch; }
+  h1 { font-size:33px; font-weight:700; line-height:1.14; letter-spacing:-.02em; margin:0 0 7px; text-wrap:balance; overflow-wrap:anywhere; }
+  #company { margin:0; font-size:17px; color:#aeb7c3; }
+  dl { display:flex; flex-wrap:wrap; gap:16px 34px; margin:24px 0 0; }
+  dt { color:var(--soft); font-size:13.5px; } dd { margin:1px 0 0; font-weight:500; }
+  .alert { margin:16px 0 0; }
+  .actions { display:flex; flex-wrap:wrap; gap:10px; margin:26px 0 30px; }
+  .actions :is(a, button), .keys button { padding:10px 17px; border-radius:12px; background:var(--key); color:var(--ink); font-weight:600; text-decoration:none; box-shadow:var(--lit), 0 3px 0 #0b0c0f; transition:transform .06s, box-shadow .06s; }
+  .actions :is(a, button):hover, .keys button:hover { background:#343a44; }
+  .actions :is(a, button):active, .keys button:active, .actions button[aria-pressed=true] { transform:translateY(2px); box-shadow:var(--lit), 0 1px 0 #0b0c0f; }
+  .actions a, .keys button:first-child { background:var(--accent); color:#1c0b33; box-shadow:inset 0 1px 0 #ffffff80, 0 3px 0 var(--accent-edge); }
+  .actions a:hover, .keys button:first-child:hover { background:#cfa8ff; }
+  .actions a:active { box-shadow:inset 0 1px 0 #ffffff80, 0 1px 0 var(--accent-edge); }
+  .actions button[aria-pressed=true] { background:var(--ink); color:#14171b; }
+  kbd { font:inherit; font-size:12.5px; font-weight:500; opacity:.62; margin-left:8px; }
+  #track { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:30px; }
+  #track label { display:grid; gap:5px; color:var(--soft); font-size:13.5px; }
+  #track :is(select, input, textarea) { color:var(--ink); font-size:15px; width:100%; }
+  #track label:last-child { grid-column:1 / -1; }
+  textarea { resize:vertical; min-height:42px; field-sizing:content; }
+  #text { white-space:pre-line; overflow-wrap:anywhere; color:var(--text); font-size:15.5px; line-height:1.66; }
+  mark { background:#5fe0a02b; color:#93f2c0; border-radius:4px; padding:1px 4px; margin:0 -1px; }
+  #back { display:none; margin-bottom:16px; padding:10px 0; color:var(--accent); }
+
+  nav i { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--accent); margin-left:7px; vertical-align:2px; }
+  .wait { margin:16px 0 0; color:var(--text); }
+  #ask { position:fixed; left:50%; bottom:26px; z-index:2; transform:translateX(-50%); width:max-content; max-width:92vw; background:#232830; border-radius:16px; padding:18px 20px 20px; box-shadow:var(--lit), 0 16px 48px #000b; }
+  #ask[hidden] { display:none; }
+  #ask p { margin:0 0 14px; font-weight:600; font-size:16px; }
+  #ask .keys { margin:0; flex-wrap:wrap; }
+  #toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:var(--ink); color:#14171b; border-radius:12px; padding:11px 17px; display:flex; gap:16px; width:max-content; max-width:92vw; box-shadow:0 12px 32px #0009; }
+  #toast[hidden] { display:none; }
+  #toast button { padding:0; font-weight:600; color:#7a3fd0; }
+  dialog { border:0; border-radius:18px; background:var(--panel); color:var(--ink); width:min(430px, 92vw); padding:26px; }
+  dialog::backdrop { background:#000a; }
+  dialog form { display:grid; gap:13px; }
+  dialog strong { font-size:21px; letter-spacing:-.01em; }
+  dialog label { display:grid; gap:5px; color:var(--soft); font-size:13.5px; }
+  dialog input { color:var(--ink); font-size:15px; }
+  .keys { display:flex; gap:10px; margin-top:8px; }
+
+  /* These come and go now and then, so they may move. Lists, tabs and keys are used all day: those stay instant. */
+  #toast, #ask, dialog { transition:opacity .3s var(--ease-out), translate .3s var(--ease-out), scale .3s var(--ease-out), display .3s allow-discrete, overlay .3s allow-discrete; }
+  #toast[hidden], #ask[hidden] { opacity:0; translate:0 28px; }
+  dialog:not([open]) { opacity:0; scale:.94; }
+  @starting-style { #toast:not([hidden]), #ask:not([hidden]) { opacity:0; translate:0 28px; } dialog[open] { opacity:0; scale:.94; } }
+
+  @media (max-width: 1380px) { nav button { padding:7px 9px; } nav button span { margin-left:5px; } }
+  @media (max-width: 1080px) {  /* half a screen or a phone: one thing at a time */
+    body { grid-template:auto auto minmax(0, 1fr) / minmax(0, 1fr); padding:0 12px 12px; }
+    header { flex-wrap:wrap; gap:8px; padding:10px 0; } nav { max-width:100%; overflow-x:auto; scrollbar-width:none; } nav button { padding:10px 12px; } #q { flex:1 1 180px; }
+    #left { grid-row:3; } #panel { grid-row:3; display:none; } main { padding:14px 20px 60px; } h1 { font-size:27px; }
+    input, select, textarea { font-size:16px; } .actions :is(a, button) { padding:12px 15px; } .actions kbd, footer p:last-child { display:none; }
+    body.reading #left { display:none; } body.reading #panel { display:block; } #back { display:block; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <nav id="finds" aria-label="Find internships"></nav>
+  <input type="search" id="q" placeholder="Search&emsp;Z" aria-label="Search title, company, technology" title="Key Z or /">
+  <nav id="mine" aria-label="Your internships"></nav>
+</header>
+<p id="trouble" class="alert"></p>
+<section id="left" aria-label="Internships">
+  <label id="sort">Sort by<kbd>B</kbd> <select></select></label>
+  <details><summary>Filters<kbd>F</kbd> <span id="fcount"></span></summary><div id="filters"></div></details>
+  <div id="list" role="listbox" tabindex="0" aria-label="Internships"><p class="empty">Loading your internships</p></div>
+  <footer class="soft"></footer>
+</section>
+<section id="panel"><main></main></section>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="blur0" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="0"/></filter>
+  <filter id="blur1" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="0"/></filter>
+</svg>
+<div id="ask" role="group" aria-labelledby="askq" hidden><p id="askq"></p><div class="keys"></div></div>
+<div id="toast" role="status" hidden><span></span><button>Undo<kbd>U</kbd></button></div>
+<dialog aria-labelledby="addh"><form>
+  <strong id="addh">Add an application</strong>
+  <label>Company <input name="company" required></label>
+  <label>Title <input name="title" required></label>
+  <label>Link <input name="url" type="url" placeholder="https://"></label>
+  <label>Location <input name="location"></label>
+  <p class="alert" role="alert" hidden></p>
+  <div class="keys"><button>Add</button><button type="button" value="cancel">Cancel</button></div>
+</form></dialog>
+<script>
+const $ = s => document.querySelector(s);
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+const STATUS = {saved:"Saved", applied:"Applied", screen:"Recruiter screen", interview:"Interview", offer:"Offer",
+                rejected:"Rejected", ghosted:"Ghosted", dropped:"Dropped"};
+const ACTIVE = ["offer", "interview", "screen", "applied", "ghosted", "rejected", "dropped"];
+
+const WAITING = ["applied", "screen", "interview"];  // you're waiting for their answer
+const FOLLOW_UP = 10, GHOSTED = 45;  // days without an answer
+
+const DAY = 864e5, HOUR = 36e5;
+let today;
+const days = d => Math.max(0, Math.round((today - new Date(d + "T00:00")) / DAY));
+const date = (t = Date.now()) => new Date(t).toLocaleDateString("sv");  // YYYY-MM-DD
+const stamp = (t = Date.now()) => new Date(t).toLocaleString("sv").replace(" ", "T");
+
+// "New" = found since your last visit. Coming back after 4 hours starts a new visit; a reload doesn't.
+const visit = JSON.parse(localStorage.getItem("visit")) || {since: stamp(Date.now() - DAY), last: Date.now()};
+const keepVisit = () => { visit.last = Date.now(); localStorage.setItem("visit", JSON.stringify(visit)); };
+function newVisit() {
+  const gone = Date.now() - visit.last > 4 * HOUR;
+  if (gone && visit.loaded) visit.since = visit.loaded;
+  keepVisit();
+  return gone;
+}
+
+const mine = j => !j.status && !j.left_out && j.eligible !== "restricted";
+const VIEWS = [
+  ["New", j => mine(j) && j.first_seen > visit.since],
+  ["For me", mine],
+  ["Cluj", j => mine(j) && j.place === "Cluj-Napoca"],
+  ["Remote", j => mine(j) && j.mode === "remote"],
+  ["Part-time", j => mine(j) && j.time.includes("part")],
+  ["Everything", j => !j.status && !j.left_out],
+  ["Saved", j => j.status === "saved"],
+  ["Applications", j => ACTIVE.includes(j.status)],
+  ["Left out", j => !j.status && j.left_out],
+].map(([name, test]) => [name, j => !j.deleted && test(j)]);
+const NOT_ME = /\bph\.?d\b|sweat equity/i;
+// You must study, live or be allowed to work in another country. Not when the same sentence also names Romania or Europe.
+const ABROAD = new RegExp(String.raw`\b(?:enrolled|studying|must (?:be )?(?:reside|live|based|located)|residing|residen(?:cy|ts?)|right to work|work permit|authori[sz]ed to work)\b`
+  + String.raw`(?:(?!romania|europe|\beu\b|anywhere)[^.;•\n]){0,80}?\b(?:(?:in|at|of) (?:the |an? )?(?:u\.s\.|usa|united states|uk|united kingdom|netherlands|canada|india|germany|france|spain|italy|poland|portugal|ukraine|switzerland|austria|ireland`
+  + String.raw`|american|british|canadian|indian|german|french|spanish|italian|polish|portuguese|ukrainian|swiss|austrian|irish|dutch)|(?:in|of) the us)\b(?![^.;•\n]{0,80}(?:romania|europe|\beu\b|anywhere))`, "i");
+// You can apply: in Cluj, or remote and open to Romania, and nothing in the text rules you out.
+const canApply = j => mine(j) && j.eligible === "yes" && !j.langs.length && !NOT_ME.test(j.description) && !ABROAD.test(j.description);
+// Best match: you can apply, and it asks for at least two of your skills (SKILLS in config.py).
+let mySkills = [];
+const pick = j => mine(j) && j.notes.startsWith("★");  // researched and worth applying: the note says why
+function match(j) {
+  const skills = mySkills.filter(s => j.tech.includes(s));
+  return canApply(j) && skills.length > 1 ? skills : [];
+}
+// Clearing the trash only hides what was in it: a job we forgot would come back with the next scan.
+let cleared = localStorage.getItem("cleared") || "";
+const TRASH = VIEWS.push(["Deleted", j => j.deleted > cleared]) - 1;
+// Section titles in the order they are shown. Part-time first: it has to fit next to university.
+const PART = "Part-time", NO_HOURS = "Hours not stated", FULL = "Full-time", LANGUAGE = "Needs another language", NO_COUNTRY = "Country not stated, check first",
+      OLD = "Posted over a month ago", ELSEWHERE = "Only for people in other countries", NUDGE = "Time to follow up", SILENT = `No answer in ${GHOSTED} days, probably ghosted`, DELETED = "Latest deleted";
+// Headings of the "Left out" tab, by why a job is there.
+const LEFT = {"it's not in Cluj or remote": "On-site in another city or country", "it's unpaid": "Unpaid", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
+const SECTIONS = [...Object.values(LEFT), LEFT_OTHER, PART, NO_HOURS, FULL, LANGUAGE, NO_COUNTRY, OLD, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
+const lastWord = j => j.contact_on > j.applied_on ? j.contact_on : j.applied_on;  // applied, followed up or heard back
+const waited = j => WAITING.includes(j.status) && lastWord(j) ? days(lastWord(j)) : 0;
+const due = j => !j.deleted && waited(j) >= FOLLOW_UP;
+function section(j) {
+  if (j.deleted) return DELETED;
+  if (due(j)) return waited(j) >= GHOSTED ? SILENT : NUDGE;
+  if (ACTIVE.includes(j.status)) return STATUS[j.status];
+  if (j.left_out && !j.status) return LEFT[j.left_out] || LEFT_OTHER;
+  if (j.eligible === "restricted") return ELSEWHERE;
+  if (!j.status && j.posted && days(j.posted) > 30) return OLD;
+  if (j.langs.length) return LANGUAGE;
+  if (j.eligible === "unclear") return NO_COUNTRY;
+  return j.time.includes("part") ? PART : j.time === "full-time" ? FULL : NO_HOURS;
+}
+// Only "Best for me" has section titles; the others are one plain list. Jobs without the value go last.
+const newest = k => (a, b) => (b[k] > a[k]) - (b[k] < a[k]);
+const SORTS = {
+  best: ["Best for me", (a, b) => a.order - b.order || (when(b) > when(a)) - (when(b) < when(a))],
+  posted: ["Newest posted", newest("posted")],
+  found: ["Latest found", newest("first_seen")],
+  company: ["Company A to Z", (a, b) => !texts(a, "company") - !texts(b, "company") || texts(a, "company").localeCompare(texts(b, "company"))],
+};
+let sort = SORTS[localStorage.getItem("sort")] ? localStorage.getItem("sort") : "best";
+const FILTERS = {
+  areas:["Area"], tech:["Technology"], time:["Hours"], mode:["Work mode"], place:["Location"], langs:["Other language"], sources:["Site"],
+  posted:["Posted", {1:"Last 24 hours", 3:"Last 3 days", 7:"Last week", 30:"Last month"}],
+};
+
+let jobs = [], view = 0, shown = [], current = null, undo = null, picked = {};
+
+const TRACKED = ["status", "notes", "applied_on", "contact_on", "edits", "deleted"];
+const snap = j => Object.fromEntries(TRACKED.map(k => [k, j[k]]));
+const age = d => !d ? "" : days(d) === 0 ? "today" : days(d) < 60 ? days(d) + "d" : Math.round(days(d) / 30) + "mo";
+const when = j => j.deleted ? j.deleted : ACTIVE.includes(j.status) ? lastWord(j) : j.posted;  // applications: how long you've been waiting
+const names = new Intl.DisplayNames(["en"], {type:"region"});
+const named = s => s.split(", ").map(c => /^[A-Z]{2}$/.test(c) ? names.of(c) : c).join(", ");  // DE -> Germany
+// Double-click to rewrite: only for jobs you saved or applied to. The original stays, and comes back if you clear the text.
+const canEdit = j => j.status === "saved" || ACTIVE.includes(j.status);
+const original = {title: j => j.title, company: j => j.company || "Company not stated", where: j => where(j), description: j => j.description};
+const texts = (j, k, v) => j.edits[k] || v || original[k]?.(j) || "";
+function fill(node, j, k, v) {
+  if (k === "description") node.replaceChildren(...(texts(j, k) ? highlight(j, texts(j, k)) : ["This site doesn't give the description. Open the posting to read it."]));
+  else node.textContent = texts(j, k, v);
+}
+function field(tag, j, k, v) {
+  const node = el(tag);
+  node.dataset.k = k;
+  fill(node, j, k, v);
+  if (canEdit(j)) { node.classList.add("can"); node.title = "Double-click to change"; }
+  node.ondblclick = e => canEdit(j) && !node.isContentEditable && edit(node, j, k, v, e);
+  return node;
+}
+function edit(node, j, k, v, e) {
+  if (k === "description") node.textContent = texts(j, k);  // without the highlighting
+  const before = node.innerText.trim();
+  node.contentEditable = "plaintext-only";
+  node.focus({preventScroll: true});
+  if (k === "description") {  // keep the cursor where you clicked
+    const at = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+    if (at && node.contains(at.offsetNode)) getSelection().collapse(at.offsetNode, at.offset);
+  }
+  const done = keep => {
+    node.onblur = node.onkeydown = null;
+    const now = node.innerText.trim();
+    node.removeAttribute("contenteditable");
+    if (keep && now !== before) {
+      const edits = {...j.edits, [k]: now};
+      if (!now) delete edits[k];
+      undo = {j, before: snap(j)};
+      store(j, {edits});
+      toast(now ? "Changed" : "Back to the original", true);
+    }
+    // only the texts are redrawn, so a click that ended the edit still lands where you aimed
+    const same = [node, ...j.row.querySelectorAll("[data-k]"), ...(current === j ? document.querySelectorAll("main [data-k]") : [])];
+    for (const n of same) if (n.dataset.k === k) fill(n, j, k, v);
+  };
+  node.onblur = () => done(true);
+  node.onkeydown = ev => {
+    ev.stopPropagation();  // letters are text here, not shortcuts
+    const enter = ev.key === "Enter" && (k !== "description" || ev.ctrlKey);
+    if (!enter && ev.key !== "Escape") return;
+    ev.preventDefault();
+    done(enter);
+    $("#list").focus({preventScroll: true});
+  };
+}
+
+const TRASH_ICON = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>`;
+const upper = s => s.replace(/^./, c => c.toUpperCase());
+const where = j => upper([j.place !== "Not stated" && j.place, j.mode !== "unknown" && !(j.mode === "remote" && j.place === "Anywhere") && j.mode].filter(Boolean).join(", "));
+
+function passes(j) {
+  for (const [k, v] of Object.entries(picked)) {
+    if (k === "posted" ? !j.posted || days(j.posted) > +v : ![].concat(j[k]).includes(v)) return false;
+  }
+  const words = $("#q").value.toLowerCase().split(/\s+/);
+  return words.every(w => j.search.includes(w));
+}
+
+// Also called before the jobs are here, with the counts of last time, so the page doesn't jump when they arrive.
+function drawTabs(counts) {
+  const tabs = VIEWS.map(([name], i) => {
+    const b = el("button", {onclick: () => go(i), title: i < 9 ? `Key ${i + 1}` : ""}, name, el("span", {textContent: counts[i] ?? ""}));
+    if (i === view) b.setAttribute("aria-current", "page");
+    if (name === "Applications" && jobs.some(due)) { b.append(el("i")); b.title += `, ${jobs.filter(due).length} need action`; }
+    return b;
+  });
+  $("#finds").replaceChildren(...tabs.slice(0, 6));
+  const trash = tabs[TRASH];
+  trash.firstChild.replaceWith(el("template", {innerHTML: TRASH_ICON}).content);
+  trash.ariaLabel = trash.title = "Deleted jobs, latest first";
+  $("#mine").replaceChildren(...tabs.slice(6, TRASH), el("button", {onclick: openAdd}, "Add"), trash);
+}
+
+function render() {
+  const inView = jobs.filter(VIEWS[view][1]);
+  shown = inView.filter(passes).sort(SORTS[sort][1]);
+  const counts = VIEWS.map(([, test]) => jobs.filter(test).length);
+  localStorage.setItem("counts", JSON.stringify(counts));
+  drawTabs(counts);
+
+  const list = [];
+  let last;
+  for (const j of shown) {
+    if (sort === "best" && j.section !== last) list.push(el("h2", {role: "presentation", className: [PART, NUDGE].includes(j.section) ? "part" : "", textContent: last = j.section}));
+    j.row = el("div", {className: "job", id: "job-" + j.n, role: "option", onclick: () => { const other = j !== current; select(j, true); if (other) fadeIn(); }},
+      field("b", j, "title"), pick(j) ? el("i", {role: "img", className: "star", title: j.notes, ariaLabel: "Worth applying", textContent: "★"})
+        : match(j).length ? el("i", {role: "img", title: `Best match: ${match(j).join(", ")}`, ariaLabel: "Best match"})
+        : canApply(j) ? el("i", {role: "img", className: "open", title: "You can apply: in Cluj, or remote and open to Romania", ariaLabel: "You can apply"}) : null,
+      el("div", {}, el("span", {}, field("span", j, "company"), texts(j, "where") ? "\u2003" : null, texts(j, "where") ? field("span", j, "where") : null), el("span", {textContent: age((sort === "found" ? j.first_seen : sort === "posted" ? j.posted : when(j)).slice(0, 10))})));
+    list.push(j.row);
+  }
+  if (!list.length) list.push(el("p", {className: "empty", textContent: inView.length ? "Nothing matches your search or filters." : EMPTY[view] || "Nothing here. The next scan may find some."}));
+  const from = byMouse && places();
+  $("#list").replaceChildren(...list);
+  $("#fcount").textContent = Object.keys(picked).length ? `(${Object.keys(picked).length} on)` : "";
+  select(shown.includes(current) ? current : shown[0] || null);
+  if (from) glide(from);
+}
+
+// After a click that takes a job out of the list, the others slide into the gap instead of jumping.
+let byMouse = false;
+addEventListener("click", e => byMouse = e.detail > 0 && !!e.target.closest(".actions, #ask, #toast"), true);
+addEventListener("keydown", () => byMouse = false, true);
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+// A clicked job's text rises into place (a fade alone was too quick to see); moving with the arrow keys stays instant.
+function fadeIn() {
+  if (!still.matches) for (const part of $("main").children) part.animate({opacity: [0, 1], transform: ["translateY(14px)", "none"]}, {duration: 300, easing: "cubic-bezier(.23, 1, .32, 1)"});
+}
+
+// A new tab slides in from its side, blurred along its path: more when faster, sharp again as it slows down.
+// Scrolling never blurs: you read while you scroll.
+const SLIDE = 180, SLIDE_MS = 65;  // px a new tab comes from, and the time it takes to cover two thirds of what's left
+const BLUR = 3.5;  // px of blur per px/ms of speed
+const boxes = still.matches ? [] : ["#list", "main"].map((name, i) => {
+  return {box: $(name), filter: `url(#blur${i})`, shape: $(`#blur${i} feGaussianBlur`), slide: 0};
+});
+let frame = 0, before = 0;
+function tick(now) {
+  const ms = before ? Math.max(1, now - before) : 16;
+  let moving = false;
+  before = now;
+  for (const b of boxes) {
+    const was = b.slide;
+    b.slide *= Math.exp(-Math.min(ms, 34) / SLIDE_MS);  // a long tab can hold up a frame: go on from there, don't skip ahead
+    if (Math.abs(b.slide) < .5) b.slide = 0;
+    const across = b.slide && Math.abs(was - b.slide) / Math.min(ms, 34) * BLUR;
+    b.shape.setAttribute("stdDeviation", `${across.toFixed(2)} 0`);
+    b.box.style.filter = across ? b.filter : "";
+    b.box.style.transform = b.slide ? `translateX(${b.slide.toFixed(1)}px)` : "";
+    b.box.style.opacity = b.slide ? 1 - Math.abs(b.slide) / SLIDE * .8 : "";
+    moving ||= b.slide !== 0;
+  }
+  frame = moving ? requestAnimationFrame(tick) : 0;  // nothing runs while nothing moves
+}
+function slideIn(side) {  // side: 1 = from the right, -1 = from the left
+  if (!frame && boxes.length) {
+    before = 0;
+    frame = requestAnimationFrame(tick);
+  }
+  for (const b of boxes) {
+    b.slide = side * SLIDE;
+    b.box.style.transform = `translateX(${b.slide}px)`;  // from the first frame, or the new tab would flash in place
+    b.box.style.opacity = .2;
+  }
+}
+
+const nameOf = row => row.id || row.textContent;
+const places = () => new Map([...$("#list").children].map(row => [nameOf(row), row.getBoundingClientRect().top]));
+function glide(from) {
+  byMouse = false;
+  if (still.matches) return;
+  const {top, bottom} = $("#list").getBoundingClientRect();
+  const moves = [...$("#list").children].map(row => [row, from.get(nameOf(row)), row.getBoundingClientRect().top])
+    .filter(([, was, now]) => was != null && was !== now && now < bottom && now > top - 100 && Math.abs(was - now) < 300);
+  for (const [row, was, now] of moves) {
+    row.animate([{transform: `translateY(${was - now}px)`}, {transform: "none"}], {duration: 300, easing: "cubic-bezier(.23, 1, .32, 1)"});
+  }
+}
+const EMPTY = {0: "Nothing new since your last visit.", 6: "Press S on an internship to save it here.", 7: "Press A on an internship once you've applied.", 8: "Nothing was left out.", [TRASH]: "Jobs you delete end up here."};
+
+function renderFilters() {
+  const inView = jobs.filter(VIEWS[view][1]);
+  $("#filters").replaceChildren(...Object.entries(FILTERS).map(([k, [label, fixed]]) => {
+    const n = {};
+    if (!fixed) for (const j of inView) for (const v of [].concat(j[k])) n[v] = (n[v] || 0) + 1;
+    const options = fixed ? Object.entries(fixed) : Object.entries(n).sort((a, b) => b[1] - a[1]).map(([v, c]) => [v, `${v} (${c})`]);
+    if (picked[k] && !options.some(o => o[0] === picked[k])) delete picked[k];
+    const s = el("select", {ariaLabel: label, className: picked[k] ? "on" : ""}, new Option(label, ""), ...options.map(([v, t]) => new Option(t, v, false, v === picked[k])));
+    s.onchange = () => { s.value ? picked[k] = s.value : delete picked[k]; s.className = s.value ? "on" : ""; render(); };
+    return s;
+  }));
+}
+
+function select(j, open) {
+  if (j !== asking) closeAsk();
+  visit.last = Date.now();  // you're here, so the visit goes on
+  current?.row?.setAttribute("aria-selected", "false");
+  current = j;
+  if (open) document.body.classList.add("reading");
+  if (!j) { document.body.classList.remove("reading"); return $("main").replaceChildren(); }
+  j.row.setAttribute("aria-selected", "true");
+  j.row.scrollIntoView({block: "nearest"});
+  $("#list").setAttribute("aria-activedescendant", j.row.id);
+
+  const link = el("a", {target: "_blank", rel: "noopener noreferrer"}, "Open posting", el("kbd", {textContent: "O"}));
+  if (/^https?:/.test(j.url)) link.href = j.url;
+  link.onclick = () => opened = {j, at: Date.now()};
+  link.onauxclick = e => { if (e.button === 1) link.onclick(); };  // middle click opens it too
+  const act = (status, text, key) => {
+    const b = key_(text, key, () => mark(status));
+    b.setAttribute("aria-pressed", j.status === status);
+    return b;
+  };
+  const waiting = WAITING.includes(j.status) && lastWord(j);
+  const status = el("select", {onchange: () => mark(status.value, true)}, new Option("Not tracked", ""),
+                    ...Object.entries(STATUS).map(([v, t]) => new Option(t, v, false, v === j.status)));
+  const applied = el("input", {type: "date", value: j.applied_on, onchange: () => store(j, {applied_on: applied.value})});
+  const notes = el("textarea", {rows: 1, value: j.notes, onchange: () => store(j, {notes: notes.value})});
+  const alerts = [j.scan_note, j.left_out && `Not in your lists because ${j.left_out}. Save it if that's wrong.`,
+                  j.no_city && "Somewhere in Romania: the city isn't stated.", j.closed && "No longer listed on the site where it was found.", j.langs.length && `Asks for ${j.langs.join(" and ")}.`,
+                  j.eligible === "restricted" && `Only for people in ${j.region || j.place}.`, !j.tracked && j.eligible === "unclear" && (j.place === "Not stated" ? "Doesn't say which countries can apply." : `Labelled ${j.region || j.place}, but the text says anyone can apply. Check first.`)];
+  const ago = d => days(d) === 0 ? "today" : days(d) === 1 ? "yesterday" : days(d) + " days ago";
+  const says = r => j.description.match(new RegExp(r, "i"))?.[0].replace(/\s+/g, " ");  // what the text itself states
+  const facts = [["Where", where(j) || (canEdit(j) && "Not stated")], ["Hours", says(HOURS) || (j.time !== "unknown" ? upper(j.time) : canEdit(j) && "Not stated")], ["Pay", payOf(j)], ["Length", says(LENGTH)],
+                 ["Posted", j.posted && upper(ago(j.posted))], ["Skills", j.tech.slice(0, 5).join(", ")], ["Found on", j.sources.filter(s => s !== "manual").map(upper).join(", ")]];
+  $("main").replaceChildren(...[
+    el("button", {id: "back", onclick: () => document.body.classList.remove("reading")}, "Back to list"),
+    field("h1", j, "title"), Object.assign(field("p", j, "company"), {id: "company"}),
+    el("dl", {}, ...facts.filter(([k, v]) => v || j.edits[k.toLowerCase()]).map(([k, v]) => el("div", {}, el("dt", {textContent: k}),
+      ["Posted", "Found on"].includes(k) ? el("dd", {textContent: v}) : field("dd", j, k.toLowerCase(), v)))),
+    ...alerts.filter(Boolean).map(a => el("p", {className: "alert", textContent: a})),
+    waiting ? el("p", {className: "wait", textContent: `${j.contact_on > j.applied_on ? "Last contact" : "You applied"} ${ago(lastWord(j))}. ` +
+      (waited(j) >= GHOSTED ? "They probably won't answer." : due(j) ? "Send a short follow-up." : `Follow up in ${FOLLOW_UP - waited(j)} days if they don't answer.`)}) : null,
+    el("div", {className: "actions"}, link.href ? link : null,
+      ...(j.deleted ? [key_("Restore", "D", bin), key_("Clear all", "C", clearTrash)] : [...(waiting ? [key_("Followed up", "C", followUp), act("ghosted", "Ghosted", "G"), act("rejected", "Rejected", "R")]
+                  : [act("saved", "Save", "S"), act("applied", "Applied", "A")]), key_("Delete", "D", bin)])),
+    ...(!j.deleted && (j.status || j.notes) ? [el("div", {id: "track"}, el("label", {}, "Status", status), el("label", {}, "Applied on", applied), el("label", {}, "Notes", notes))] : []),
+    Object.assign(field("div", j, "description"), {id: "text"})].filter(Boolean));
+  $("main").scrollTop = 0;
+}
+
+// The highlighter: hours, pay, length, deadline, place and languages, each marked the first time it comes up.
+const RANGE = "\\d{1,2}(?:\\s?(?:-|–|to)\\s?\\d{1,2})?";
+const MONEY = "(?:(?:(?:USD\\s?|R)?\\$|[€£₹]|\\b(?:EUR|USD|GBP|RON|INR))\\s?\\d[\\d.,]*k?(?:\\s(?:USD|CAD|AUD|COP)\\b)?|\\d[\\d.,]*k?\\s?(?:€|(?:de )?(?:EUR|euro|RON|lei|USD|GBP|INR)\\b))(?![\\d.,]*\\s?(?:m|b|bn|mil|million|billion|trillion)\\b)";
+const HOURS = `${RANGE}\\+?\\s?(?:hours?|hrs?|h|ore)\\s?(?:\\/|per|a|pe)\\s?(?:week|day|zi|săptămână)`;
+const SPAN = `(?:\\d[\\d.,]*k?\\s?(?:-|–|—|to)\\s?)?${MONEY}(?:\\s?(?:-|–|—|to|and)\\s?(?:${MONEY}|\\d[\\d.,]*k?))?`;
+const PER = "(?:\\s(?:gross|net|brut))?\\s?(?:(?:\\/|per|pro|an?|p\\.)\\s?(?:hour|hr|h|week|month|mo|year|yr|annum|a\\.|Stunde|Monat)(?![a-z])|(?:hourly|weekly|monthly|monatlich|annually|yearly)\\b)";
+const PAY = `(?<!(?:budget|voucher|allowance|ticket|bonus|tichete)[^.\\n]{0,40})${SPAN}${PER}`;  // a learning budget isn't pay
+const NAMED_PAY = `(?:\\b(?:salary|pay|stipend|compensation|wage)\\b|\\bsalari|\\bremunera)[^.\\n$€£₹\\d]{0,40}?(${SPAN}(?:${PER})?)|(${SPAN}) (?:stipend|salary)\\b`;
+const PAID = "(?<!\\b(?:not|no|non|without)\\W(?:an? )?)\\b(?:paid (?:[\\w-]+ ){0,3}(?:intern(?:ship)?|position|role|trainee(?:ship)?|program(?:me)?)\\b|internship is paid|stipend\\b|(?:competitive|attractive) (?:\\w+ ){0,2}(?:salary|compensation|pay)\\b|(?:stagiu|internship|practică) (?:plătit|remunerat)|salariu)";
+function payOf(j) {
+  const find = r => j.description.match(new RegExp(r, "i")), named = find(NAMED_PAY);
+  const amount = named?.[1] || named?.[2] || find(PAY)?.[0];
+  if (amount) return amount.replace(/\s+/g, " ").replace(/[.,]+$/, "");
+  return j.left_out === "it's unpaid" ? "Unpaid" : find(PAID) ? "Paid, amount not stated" : "Not stated";
+}
+const LENGTH = `\\b${RANGE}[- ](?:months?|luni)\\b(?!(?: of)?[ -]experience)`;
+const CLUES = [HOURS, PAY, MONEY, LENGTH, "(?:un)?paid internship|stipend", "(?:part|full)[- ]time|flexible (?:hours|schedule|working hours)|program flexibil|normă (?:redusă|întreagă)",
+  "(?:apply (?:by|before)|deadline|close[sd]? on)[^.\\n]{0,30}", "\\bhybrid\\b(?! (?:multi-?)?cloud)|\\bhibrid|\\bon-?site\\b|(?:fully |100% )?\\bremote\\b|de acasă"].join("|");
+function highlight(j, text) {
+  const clues = new RegExp([CLUES, ...j.langs.map(l => `\\b${l}\\b`)].join("|"), "gi"), out = [], seen = new Set();
+  let at = 0;
+  for (const m of text.matchAll(clues)) {
+    const what = m[0].toLowerCase();
+    if (seen.has(what)) continue;
+    seen.add(what);
+    out.push(text.slice(at, m.index), el("mark", {textContent: m[0]}));
+    at = m.index + m[0].length;
+  }
+  return [...out, text.slice(at)];
+}
+
+async function post(path, data) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
+  if (!r.ok) throw new Error((await r.json()).error || "error " + r.status);
+}
+function toast(text, canUndo) {
+  $("#toast span").textContent = text;
+  $("#toast button").hidden = !canUndo;
+  $("#toast").hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => $("#toast").hidden = true, 6000);
+}
+async function store(j, change) {
+  const before = snap(j);
+  Object.assign(j, change);
+  tidy(j);
+  try { await post("/api/save", {key: j.key, ...snap(j)}); }
+  catch (e) { Object.assign(j, before); tidy(j); render(); toast(`Not saved: ${e.message}. Is the site still running?`); }
+  return before;
+}
+function mark(status, exact) {
+  const j = current;
+  if (!j) return;
+  if (!exact && j.status === status) status = "";  // pressing the same key again takes it back
+  const change = {status};
+  if (status === "applied" && !j.applied_on) change.applied_on = date();
+  if (["screen", "interview"].includes(status) && status !== j.status) change.contact_on = date();  // they answered: wait anew
+  apply(change, status ? STATUS[status] : "Not tracked", exact);
+}
+const bin = () => current && apply({deleted: current.deleted ? "" : stamp()}, current.deleted ? "Restored" : "Deleted");
+function clearTrash() {
+  const n = jobs.filter(VIEWS[TRASH][1]).length;
+  undo = {cleared};
+  localStorage.setItem("cleared", cleared = stamp());
+  render();
+  toast(`Trash cleared: ${n} job${n === 1 ? "" : "s"}`, true);
+}
+const followUp = () => apply({contact_on: date()}, "Followed up");
+// Save a change to the current job and move on to the next one if this one left its group.
+function apply(change, what, stay) {
+  const j = current, was = j.section, next = shown[shown.indexOf(j) + 1] || shown[shown.indexOf(j) - 1];
+  undo = {j, before: snap(j)};
+  store(j, change);
+  if (next && (!VIEWS[view][1](j) || (!stay && j.section !== was))) current = next;
+  render();
+  toast(`${what}: ${texts(j, "title")}`, true);
+}
+
+// You opened a posting and came back: ask what you did, so the list never goes out of date.
+let opened = null, asking = null;
+const key_ = (text, key, onclick) => el("button", {onclick}, text, el("kbd", {textContent: key}));
+function closeAsk() { asking = null; $("#ask").hidden = true; }
+async function comeBack() {
+  if (document.hidden) return Date.now() - visit.last < 4 * HOUR && localStorage.setItem("visit", JSON.stringify(visit));
+  if (!opened && newVisit()) { await load(); return go(start()); }  // the tab was left open: fetch what's new
+  if (!opened || Date.now() - opened.at < 3000) return;
+  const {j} = opened;
+  opened = null;
+  if (!shown.includes(j) || j.deleted || ACTIVE.includes(j.status)) return;
+  asking = j;
+  select(j);
+  $("#toast").hidden = true;
+  $("#askq").textContent = `Did you apply to ${texts(j, "company")}?`;
+  $("#ask .keys").replaceChildren(...[key_("Applied", "A", () => mark("applied")), j.status !== "saved" && key_("Save for later", "S", () => mark("saved")),
+                                      key_("Delete", "D", bin), key_("Not yet", "Esc", closeAsk)].filter(Boolean));
+  $("#ask").hidden = false;
+}
+document.addEventListener("visibilitychange", comeBack);
+addEventListener("focus", comeBack);
+function takeBack() {
+  if (!undo) return;
+  const {j, before} = undo;
+  if (j) {
+    store(j, before);
+    current = j;
+  } else localStorage.setItem("cleared", cleared = undo.cleared);
+  undo = null;
+  render();
+  $("#toast").hidden = true;
+}
+function go(i, atOnce) {
+  const side = Math.sign(i - view);
+  view = i;
+  current = null;
+  location.hash = i + 1;
+  document.body.classList.remove("reading");
+  renderFilters();
+  render();
+  $("#list").scrollTop = 0;
+  $("#list").focus({preventScroll: true});
+  if (side && !atOnce) slideIn(side);
+}
+function tidy(j) {
+  j.section = section(j);
+  j.order = SECTIONS.indexOf(j.section);
+  j.search = [j.title, j.company, j.location, j.place, j.region, ...j.tech, ...j.areas, ...Object.values(j.edits)].join(" ").toLowerCase();
+}
+
+const dialog = $("dialog"), form = $("dialog form"), problem = $("dialog [role=alert]");
+function openAdd() { form.reset(); problem.hidden = true; dialog.showModal(); }
+form.querySelector("[value=cancel]").onclick = () => dialog.close();
+form.onsubmit = async e => {
+  e.preventDefault();
+  try { await post("/api/add", Object.fromEntries(new FormData(form))); dialog.close(); await load(); go(6); }
+  catch (err) { problem.textContent = "Not added: " + err.message; problem.hidden = false; }
+};
+
+$("#q").oninput = render;
+$("#sort select").append(...Object.entries(SORTS).map(([k, [name]]) => new Option(name, k, false, k === sort)));
+$("#sort select").onchange = e => {
+  localStorage.setItem("sort", sort = e.target.value);
+  current = null;
+  render();
+  $("#list").scrollTop = 0;
+  $("#list").focus({preventScroll: true});  // so the arrow keys move through jobs again
+};
+$("#toast button").onclick = takeBack;
+const toList = () => $("#list").focus({preventScroll: true});
+function openFilters() {
+  document.body.classList.remove("reading");
+  $("details").open = true;
+  $("#filters select").focus();
+}
+function openSort() {
+  document.body.classList.remove("reading");
+  $("#sort select").focus();
+  $("#sort select").showPicker();
+}
+// Filters: arrows move between the boxes, Enter opens one. Inside an open box the browser handles arrows, Enter and Escape.
+function boxKeys(box, e) {
+  const all = [...$("#filters").children], at = all.indexOf(box);  // -1 = "Sort by"
+  if (box.matches(":open")) {
+    if (e.key === "Backspace") {
+      e.preventDefault();
+      box.replaceWith(box);  // the only way to close it without choosing
+      box.focus();
+    }
+    if (at < 0 && ["Backspace", "Enter", "Escape"].includes(e.key)) setTimeout(toList);  // once the browser has closed it
+    return;
+  }
+  const step = at >= 0 && {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2}[e.key];  // two boxes per row
+  if (step) all[at + step]?.focus();
+  else if (e.key === "Enter") box.showPicker();
+  else if (["Backspace", "Escape", "f"].includes(e.key)) { toList(); if (at >= 0) $("details").open = false; }
+  else return;
+  e.preventDefault();
+}
+document.onkeydown = e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || dialog.open) return;
+  const box = e.target.closest("#sort select, #filters select");
+  if (box) return boxKeys(box, e);
+  if (e.target.matches("input, textarea, select")) {
+    if (e.key === "Escape" || (e.key === "Enter" && e.target.id === "q")) { e.target.blur(); $("#list").focus({preventScroll: true}); }
+    return;
+  }
+  const step = {ArrowDown: 1, j: 1, ArrowUp: -1, k: -1}[e.key];
+  const marks = current?.deleted ? {c: clearTrash} : WAITING.includes(current?.status) ? {c: followUp, g: () => mark("ghosted"), r: () => mark("rejected")}
+                                                  : {s: () => mark("saved"), a: () => mark("applied")};
+  const key = {...marks, d: bin, Delete: bin, u: takeBack, z: () => $("#q").focus(), "/": () => $("#q").focus(), f: openFilters, b: openSort,
+               ArrowRight: () => go((view + 1) % VIEWS.length), ArrowLeft: () => go((view + VIEWS.length - 1) % VIEWS.length),
+               o: () => $(".actions a")?.click(), Escape: () => asking ? closeAsk() : document.body.classList.remove("reading")}[e.key];
+  if (step) { const j = shown[shown.indexOf(current) + step]; if (j) select(j); }
+  else if (key) key();
+  else if (/^[1-9]$/.test(e.key)) go(e.key - 1);
+  else return;
+  e.preventDefault();
+};
+
+async function load() {
+  const loading = stamp();
+  const data = await (await fetch("/api/jobs")).json();
+  today = new Date().setHours(0, 0, 0, 0);
+  visit.loaded = loading;
+  mySkills = data.skills;
+  keepVisit();
+  jobs = data.jobs.map((j, n) => {
+    j = {status: "", notes: "", applied_on: "", contact_on: "", edits: {}, deleted: "", ...j, n, place: named(j.place), region: named(j.region)};
+    j.title = j.title.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, "");
+    j.description = j.description.replace(/•\s*\n\s*/g, "• ");  // some sites put the bullet on its own line
+    // one solid block of text: give it a paragraph every three sentences
+    if (!j.description.includes("\n")) j.description = j.description.replace(/(?:[^.!?]+[.!?]+\s+){3}/g, "$&\n\n");
+    tidy(j);
+    return j;
+  });
+  const added = jobs.filter(j => j.scan_note), missed = added.filter(j => j.scan_note !== data.had).length;
+  $("footer").replaceChildren(...(added.length ? [el("p", {textContent: `Added by hand: ${added.length}, missed by our scan: ${missed}`})] : []), el("p", {textContent: data.scanned ? "Last scan " + new Date(data.scanned).toLocaleString("en-GB", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}) : "No scan yet"}),
+                              el("p", {textContent: "Up and down: jobs. Left and right: tabs. U takes back."}));
+  $("#trouble").textContent = data.warnings.join(", ");
+}
+const start = () => jobs.some(VIEWS[0][1]) ? 0 : 1;  // New, or For me when there's nothing new
+newVisit();
+view = VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : 0;
+drawTabs(JSON.parse(localStorage.getItem("counts")) || []);
+load().then(() => go(VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : start(), true))
+      .catch(() => $("#list").replaceChildren(el("p", {className: "empty", textContent: "Couldn't load your internships. Restart the site and refresh this page."})));
+</script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+"""freehire searches: a job must not be lost to freehire's own labels. No network."""
+import unittest
+from unittest import mock
+
+from jobscraper.classify import classify, worth_a_look
+from jobscraper.sources import freehire
+
+JOB = {"public_slug": "bosch-1", "title": "Working Student Embedded ADAS Software", "company": "Bosch Group",
+       "location": "Cluj-Napoca, CJ, ro", "work_mode": "onsite", "countries": ["ro"], "description": "C++"}
+
+
+class Freehire(unittest.TestCase):
+    def test_untagged_stale_cluj_job_is_found(self):
+        def api(url, params=None, **_):
+            if params is None:
+                return {"data": {"description": "C++ and Python"}}
+            tagged = "seniority" in params or "employment_type" in params
+            hit = not tagged and "reality_exclude" not in params and params.get("cities") == "Cluj-Napoca"
+            return {"data": [JOB] if hit else [], "meta": {"total": int(hit)}}
+        with mock.patch.object(freehire, "get_json", api):
+            (job,) = freehire.fetch(None, None)
+        self.assertEqual((job.description, classify(job)["place"]), ("C++ and Python", "Cluj-Napoca"))
+
+    def test_big_company_on_site_in_the_eu_is_asked_for(self):
+        stripe = {**JOB, "public_slug": "stripe-1", "title": "Software Engineer, Intern", "company": "Stripe", "location": "Dublin", "countries": ["ie"]}
+
+        def api(url, params=None, **_):
+            hit = params and "stripe" in params.get("company_slug", "") and "IE" in params["countries"]
+            return {"data": [stripe] if hit else [], "meta": {"total": int(bool(hit))}}
+        with mock.patch.object(freehire, "get_json", api):
+            (job,) = freehire.fetch(None, lambda key: False)
+        self.assertTrue(worth_a_look(job))
+
+    def test_untagged_remote_internship_is_found_by_word(self):
+        evowill = {**JOB, "public_slug": "evowill-1", "title": "Junior Python AI Developer(Internship)", "work_mode": "remote", "countries": []}
+        regular = {**evowill, "public_slug": "regular-1", "title": "Python Developer"}  # only its text has the word
+
+        def api(url, params=None, **_):
+            if params is None:
+                return {}
+            hits = [evowill, regular] if params.get("work_mode") == "remote" and params.get("q") == "internship" else []
+            return {"data": hits, "meta": {"total": len(hits)}}
+        with mock.patch.object(freehire, "get_json", api):
+            self.assertEqual([j.id for j in freehire.fetch(None, lambda key: False)], ["evowill-1"])
+
+    def test_new_foreign_job_gets_its_full_text_once(self):
+        acme = {**JOB, "public_slug": "acme-1", "title": "Frontend Engineer - Internship", "company": "Acme", "location": "India",
+                 "work_mode": "remote", "countries": ["in"], "description": "React and"}
+        opened = []
+
+        def api(url, params=None, **_):
+            if params is None:
+                opened.append(url)
+                return {"data": {"description": "React and more. We are remote-first and we hire globally."}}
+            return {"data": [acme], "meta": {"total": 1}}
+        with mock.patch.object(freehire, "get_json", api):
+            (new,) = freehire.fetch(None, lambda key: False)
+            (known,) = freehire.fetch(None, lambda key: key == "freehire:acme-1")
+        self.assertEqual((classify(new)["eligible"], len(opened)), ("unclear", 1))
+        self.assertEqual(classify(known)["eligible"], "restricted")  # the database keeps the longer text it already has
+
+
+if __name__ == "__main__":
+    unittest.main()

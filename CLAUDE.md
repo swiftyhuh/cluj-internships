@@ -1,0 +1,25 @@
+# Job scraper
+
+Finds computer science internships in Cluj-Napoca and remote, and tracks applications. Each person runs it on their own computer.
+
+If `work/` exists, it holds the plans. Work on one session at a time, from its `BRIEF.md`, and read the `RESULT.md` of the sessions before it.
+
+## Where things are
+- `jobscraper/config.py`: settings. The ones meant for users are at the top.
+- `jobscraper/sources/`: one reader per site, listed in `sources/__init__.py`. Each returns `Job` objects (`model.py`).
+- `jobscraper/classify.py`: is it an internship, is it CS, who can apply, why it was left out. Pure functions, no network.
+- `jobscraper/db.py`: SQLite. `jobscraper/links.py`: is a job's page still open.
+- `jobscraper/web.py` and `web.html`: the local website, one file, no build step.
+
+## Commands
+- Tests: `uv run python -m unittest discover -s tests` (about 3 seconds, no network). One file: `uv run python -m unittest tests/test_web.py`
+- Scan one site: `uv run python -m jobscraper jobicy`
+- Website: `uv run python -m jobscraper web` (port 8766)
+
+## Rules
+- Scans save every job they read; `classify.py` decides at display time. Keep it that way: a wrong filter must never lose a job.
+- Test on a temporary database, never on a `jobs.db` that someone uses.
+- Never solve or click human checks. The person does that with `--show`.
+- Keep the pauses between requests to one site. LinkedIn stays off by default, and its limits stay as they are.
+- No personal data in the repo: no `jobs.db`, no browser profile, no names, no applications.
+- New logic gets one small test. `tests/test_web.py` cuts pieces of script out of `web.html` by their text, so renaming those parts breaks it.

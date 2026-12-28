@@ -1,0 +1,36 @@
+"""testdevjobs.com: software-testing (QA) jobs worldwide, newest first."""
+from datetime import datetime, timedelta
+
+from bs4 import BeautifulSoup
+
+from .. import config
+from ..model import Job
+from .ro_boards import _mode, _text, _time
+
+
+def fetch(browser, _have) -> list[Job]:
+    cutoff = ((datetime.now() - timedelta(hours=config.MAX_AGE_HOURS)).strftime("%Y-%m-%d")
+              if config.MAX_AGE_HOURS else "")
+    jobs: dict[str, Job] = {}
+    for page in range(1, 100):
+        url = "https://testdevjobs.com/software-testing-jobs/" + (f"{page}/" if page > 1 else "")
+        cards = BeautifulSoup(browser.html(url) or "", "lxml").select("div.job-tile-wrapper")
+        dates = []
+        for c in cards:
+            link = c.select_one("a[href^='/job/']")
+            if not link:
+                continue
+            slug = link["href"].strip("/").rsplit("/", 1)[-1]
+            try:
+                posted = datetime.strptime(_text(c.select_one(".job-listing__meta")), "%B %d, %Y").strftime("%Y-%m-%d")
+            except ValueError:
+                posted = ""
+            dates.append(posted)
+            tags = [_text(t) for t in c.select("span.tag")]
+            where = next((t.replace("📍", "").replace(" ,", ",").strip() for t in tags if "📍" in t), "")
+            jobs[slug] = Job(
+                "testdevjobs", slug, "https://testdevjobs.com" + link["href"], _text(c.select_one(".jobtitle")),
+                _text(c.select_one(".comptitle")), where, _mode(" ".join(tags)), _time(" ".join(tags)), posted=posted)
+        if not cards or (cutoff and dates and max(dates) < cutoff):  # newest first: the rest is older still
+            break
+    return list(jobs.values())

@@ -1,0 +1,213 @@
+"""The website: browse internships and track applications. Runs only on this computer (python -m jobscraper web)."""
+import errno
+import json
+import re
+import sqlite3
+import time
+import webbrowser
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+
+from . import config, db
+from .classify import ELSEWHERE, describe, drop_reason, norm, worth_a_look
+from .model import Job
+
+PAGE = Path(__file__).with_name("web.html")
+FONTS = {f"/fonts/{f.name}": f for f in PAGE.with_name("fonts").glob("*.woff2")}
+PORT = 8766
+HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
+STATUSES = {"", "saved", "applied", "screen", "interview", "offer", "rejected", "ghosted", "dropped"}
+CLOSED = "its page says it's closed"
+EDITABLE = {"title", "company", "where", "hours", "length", "pay", "skills", "description"}
+
+_lock = Lock()
+_open: tuple = (None, [])
+
+
+def open_rows(con: sqlite3.Connection) -> list[dict]:
+    """Every wanted internship still open, plus those we left out but the user may check (left_out = why). Classifying takes a few seconds, so keep it until a scan changes the jobs."""
+    global _open
+    with _lock:
+        stamp = (*con.execute("SELECT MAX(last_seen), COUNT(*) FROM jobs WHERE source <> 'manual'").fetchone(),
+                 *con.execute("SELECT MAX(checked), SUM(closed) FROM links").fetchone(), date.today())
+        if _open[0] != stamp:
+            oldest = (datetime.now() - timedelta(days=config.REPORT_DAYS)).isoformat(timespec="seconds")
+            closed, rows = db.closed_links(con), []
+            for job, seen in db.open_jobs(con, oldest):
+                why = drop_reason(job) or (CLOSED if job.key in closed else "")
+                if not why or worth_a_look(job):
+                    rows.append({**describe(job), "key": job.key, "first_seen": seen, "description": job.description,
+                                 **({"left_out": why} if why else {})})
+            _open = stamp, rows
+        return _open[1]
+
+
+def build_rows(rows: list[dict], tracked: list[dict]) -> list[dict]:
+    """Merge the same posting found on several sites. tracked: rows with a status, kept even when closed or unwanted."""
+    keys = {t["key"] for t in tracked}
+    rest = [r for r in rows if r["key"] not in keys]
+    # the most useful copy represents the others
+    rest.sort(key=lambda r: ("left_out" in r, r["place"] != "Cluj-Napoca", r["eligible"] != "yes", -len(r["description"])))
+    merged: dict[tuple, dict] = {}
+    for r in tracked + rest:
+        # on-site in two cities is two jobs (Microsoft, Barcelona and Tampere)
+        city = norm(r["region"] or r["location"]) if r.get("left_out") == ELSEWHERE else ""
+        key = (norm(r["title"]).strip(), norm(r["company"]).strip(), city)
+        m = merged.get(key)
+        if not m or r.get("tracked"):  # two tracked applications never merge into one
+            merged[(*key, r["key"]) if m else key] = {**r, "sources": [r["source"]]}
+            continue
+        m["sources"] = sorted({*m["sources"], r["source"]})
+        for f in ("mode", "time"):
+            if m[f] == "unknown":
+                m[f] = r[f]
+        for f in ("posted", "description"):
+            m[f] = m[f] or r[f]
+        m["closed"] = False  # this copy is still listed
+    return list(merged.values())
+
+
+def all_rows(con: sqlite3.Connection) -> list[dict]:
+    rows = open_rows(con)
+    still_open = {r["key"] for r in rows if r.get("left_out") != CLOSED}
+    tracked = [{**describe(job), "key": job.key, "first_seen": seen, "description": job.description, **t, "tracked": True,
+                "closed": job.source != "manual" and job.key not in still_open} for job, seen, t in db.tracked_jobs(con)]
+    return build_rows(rows, tracked)
+
+
+def key_for(url: str) -> tuple[str, str]:
+    """A LinkedIn link gets the scraper's own id, so a job added by hand and the scraped one are the same job."""
+    m = re.search(r"linkedin\.com/.*?(?:/view/(?:[^/?]*-)?|currentJobId=)(\d{8,})", url)
+    return ("linkedin", m[1]) if m else ("manual", str(time.time_ns()))
+
+
+def save(con: sqlite3.Connection, d: dict) -> None:
+    """Store status, notes, date and rewritten texts of one job. Raises ValueError on anything unexpected."""
+    values = [d.get(k, "") for k in ("key", "status", "notes", "applied_on")]
+    if not all(isinstance(v, str) for v in values):
+        raise ValueError("bad data")
+    key, status, notes, applied_on = values
+    contact_on = d.get("contact_on")
+    if status not in STATUSES or not all(isinstance(v, str) and re.fullmatch(r"(\d{4}-\d\d-\d\d)?", v)
+                                         for v in (applied_on, contact_on or "")):
+        raise ValueError("bad status or date")
+    deleted = d.get("deleted")
+    if deleted is not None and not (isinstance(deleted, str) and re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)?", deleted)):
+        raise ValueError("bad deletion time")
+    edits = d.get("edits")
+    if edits is not None and not (isinstance(edits, dict) and edits.keys() <= EDITABLE
+                                  and all(isinstance(v, str) for v in edits.values())):
+        raise ValueError("bad edits")
+    if not con.execute("SELECT 1 FROM jobs WHERE key = ?", (key,)).fetchone():
+        raise ValueError("unknown job")
+    db.track(con, key, status, notes, applied_on, edits, contact_on, deleted)
+
+
+HAD = "Our scan had found this one too."
+
+
+def scan_note(con: sqlite3.Connection, job: Job) -> str:
+    """Did the scans have a job the user is adding by hand, and if not, why? Shows where coverage is missing."""
+    def brand(j: Job) -> str:  # shortcut: first word of the name ("Bosch Romania" = "Bosch Group"), may mix up two companies
+        return norm(j.company).partition(" ")[0]
+    known = [j for j in db.scanned_jobs(con) if j.key == job.key or brand(j) == brand(job)]
+    same = [j for j in known if j.key == job.key or j.url == job.url != "" or norm(j.title) == norm(job.title)]
+    reasons = [drop_reason(j) for j in same]
+    if "" in reasons:
+        return HAD
+    if reasons:
+        return f"Our scan read this one but left it out: {reasons[0]}."
+    return (f"Our scan missed this one, though it reads other jobs from {job.company}." if known
+            else f"Our scan missed this one: no site we read lists {job.company}.")
+
+
+def add(con: sqlite3.Connection, d: dict) -> None:
+    """Add an application found elsewhere."""
+    title, company, url, location = (str(d.get(k, "")).strip() for k in ("title", "company", "url", "location"))
+    if not title or not company or not re.fullmatch(r"(https?://\S+)?", url):
+        raise ValueError("title and company are needed, and the link must start with http")
+    job = Job(*key_for(url), url, title, company, location)
+    if row := con.execute("SELECT deleted FROM tracking WHERE key = ?", (job.key,)).fetchone():
+        if not row[0]:
+            raise ValueError("this job is already in your list")
+        # deleted before: bring it back, since a cleared trash no longer shows it
+        con.execute("UPDATE tracking SET deleted = '', status = COALESCE(NULLIF(status, ''), 'saved') WHERE key = ?", (job.key,))
+        return con.commit()
+    note = scan_note(con, job)  # before the job itself is stored
+    db.upsert(con, job, datetime.now().isoformat(timespec="seconds"))
+    db.track(con, job.key, "saved", "", "")
+    con.execute("UPDATE tracking SET scan_note = ? WHERE key = ?", (note, job.key))
+    con.commit()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, code: int, body: bytes, kind: str = "application/json") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", kind if kind.startswith("font") else f"{kind}; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "max-age=31536000" if kind.startswith("font") else "no-store")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline';"
+                                                    " script-src 'unsafe-inline'; connect-src 'self'; font-src 'self'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        if self.headers.get("Host") not in HOSTS:  # another site pointing its own name at this computer
+            return self.reply(403, b"{}")
+        if self.path == "/":
+            return self.reply(200, PAGE.read_bytes(), "text/html")
+        if self.path in FONTS:
+            return self.reply(200, FONTS[self.path].read_bytes(), "font/woff2")
+        if self.path != "/api/jobs":
+            return self.reply(404, b"{}")
+        con = db.connect(str(config.DB_PATH))
+        try:
+            data = {"jobs": all_rows(con), **db.scan_info(con), "had": HAD, "skills": config.SKILLS}
+        finally:
+            con.close()
+        self.reply(200, json.dumps(data, ensure_ascii=False).encode())
+
+    def do_POST(self) -> None:
+        # Another website open in the browser can't send JSON here without asking first, and we never say yes.
+        if self.headers.get("Host") not in HOSTS or self.headers.get("Content-Type") != "application/json":
+            return self.reply(403, b"{}")
+        action = {"/api/save": save, "/api/add": add}.get(self.path)
+        size = int(self.headers.get("Content-Length") or 0)
+        if not action or size > 100_000:
+            return self.reply(404, b"{}")
+        con = db.connect(str(config.DB_PATH))
+        try:
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict):
+                raise ValueError("bad data")
+            action(con, data)
+            self.reply(200, b"{}")
+        except ValueError as e:
+            self.reply(400, json.dumps({"error": str(e)}).encode())
+        finally:
+            con.close()
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
+def serve() -> None:
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE:
+            raise
+        print(f"The website is already running: http://localhost:{PORT}")
+        webbrowser.open(f"http://localhost:{PORT}")
+        return
+    con = db.connect(str(config.DB_PATH))
+    open_rows(con)  # so the first page load is instant
+    con.close()
+    print(f"Internships: http://localhost:{PORT}  (Ctrl+C to stop)")
+    webbrowser.open(f"http://localhost:{PORT}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass

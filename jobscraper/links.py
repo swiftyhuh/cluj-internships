@@ -1,0 +1,97 @@
+"""Is a job's page still up? freehire keeps closed jobs for days, so every scan ends by opening the ones the user could take.
+Only a page that says so counts as closed. One that can't be checked stays in the lists: better a dead link than a missed job."""
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from urllib.parse import urljoin, urlparse
+
+import requests
+
+from . import db
+from .classify import norm
+from .fetch import UA
+from .sources.companies import _soup
+
+# LinkedIn: its pages are limited to protect the account. The others limit us or show a human check to programs.
+SKIP = re.compile(r"(?:^|\.)(?:linkedin\.com|juniors\.ro|indeed\.com|himalayas\.app|devglobaljobs\.com|startup\.jobs|ubbcluj\.ro)$")
+THING = r"\b(?:job|position|posting|vacancy|role|offer|opening|listing|anuntul|jobul|pozitia|postul)\b"
+CLOSED = re.compile(
+    rf"{THING}[^.!?]{{0,40}}\b(?:no longer (?:available|active|accepting|open|exists?|listed)|has (?:already )?(?:expired|been (?:filled|closed|removed))"
+    r"|(?:is|was) (?:now )?(?:closed|expired|filled|not available|unavailable|removed)|not found|a expirat|nu mai (?:este|e) )"
+    r"|no longer accepting applications|not allowed to be viewed|(?:couldn.?t|could not|can.?t) find (?:this|the|that) (?:job|page|position)"
+    r"|page not found")
+
+
+def says_closed(text: str) -> bool:
+    return bool(CLOSED.search(norm(text)[:2500]))  # after the cookie notice; further down come other jobs
+
+
+def lost(asked: str, got: str) -> bool:
+    """Sent from the job's page to a general one on the same site: the job is gone."""
+    a, g = urlparse(asked), urlparse(got)
+    name = a.path.rstrip("/").rsplit("/", 1)[-1]
+    ids = re.findall(r"\d{2,}", a.path) or [name]
+    return a.hostname == g.hostname and a.path.rstrip("/") != g.path.rstrip("/") and not any(i in got for i in ids)
+
+
+def closed(url: str) -> tuple[bool | None, str]:
+    """Closed or not (None if a plain request can't tell), and where the link really leads."""
+    first = None  # the job's real address, behind freehire's forwarding one
+    try:
+        for _ in range(8):
+            host = urlparse(url).hostname or ""
+            if SKIP.search(host):
+                return None, url
+            if host != "freehire.me":
+                first = first or url
+            if job := re.fullmatch(r"(https://[\w-]+\.bamboohr\.com/careers/\d+)(?:[/?].*)?", url):
+                url = job[1] + "/detail"  # the page itself is an empty shell, the same for closed jobs
+            r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en"}, timeout=(5, 15), allow_redirects=False)
+            if not r.is_redirect:
+                break
+            url = urljoin(url, r.headers["location"])
+    except requests.RequestException:
+        return None, url
+    if r.status_code in (404, 410) or first and lost(first, url):
+        return True, url
+    if r.status_code != 200:
+        return None, url
+    if "json" in r.headers.get("content-type", ""):
+        return False, url
+    text = _soup(r.text).get_text(" ", strip=True)
+    return says_closed(text) or (False if text else None), url
+
+
+def closed_in_browser(browser, url: str) -> bool | None:
+    html = browser.html(url, delay=0.5, tries=1, wait_for="h1")
+    if html is None:
+        return True if browser.last_status in (404, 410) else None
+    return says_closed(_soup(html).get_text(" ", strip=True)) or lost(url, browser.last_url)
+
+
+def _same(row: dict) -> tuple[str, str]:
+    return norm(row["title"]), norm(row["company"]).partition(" ")[0]  # "Bosch Romania" on LinkedIn is "Bosch Group" elsewhere
+
+
+def check(con, browser, rows: list[dict]) -> None:
+    """Remember which of these jobs are closed. Those found closed are looked at again after 3 days, in case we were wrong."""
+    now = datetime.now()
+    known = db.closed_links(con, since=(now - timedelta(days=3)).isoformat())
+    gone, still_open, unknown = {_same(r) for r in rows if r["key"] in known}, set(), []
+    rows = [r for r in rows if r["key"] not in known]
+    with ThreadPoolExecutor(12) as pool:
+        results = list(pool.map(lambda r: closed(r["url"]), rows))
+    blocked, counts = set(), {True: 0, False: 0, None: 0}
+    for row, (result, url) in zip(rows, results):
+        host = urlparse(url).hostname or ""
+        if result is None and not SKIP.search(host) and host not in blocked:  # never opens LinkedIn: url is past all forwarding
+            result = closed_in_browser(browser, url)
+            if result is None:
+                blocked.add(host)
+        {True: gone.add, False: still_open.add, None: lambda _: unknown.append(row)}[result](_same(row))
+        counts[result] += 1
+        db.record_link(con, row["key"], bool(result), now.isoformat(timespec="seconds"))
+    for row in unknown:  # a LinkedIn copy can't be opened, but it's closed if the company's own page is
+        if _same(row) in gone - still_open:
+            db.record_link(con, row["key"], True, now.isoformat(timespec="seconds"))
+    print(f"[links] {len(rows)} jobs opened: {counts[True]} closed, {counts[False]} open, {counts[None]} can't be checked")

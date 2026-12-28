@@ -1,0 +1,48 @@
+"""Telling closed jobs from open ones. No network."""
+import unittest
+from unittest import mock
+
+from jobscraper import db, links
+
+
+class Links(unittest.TestCase):
+    def test_what_closed_pages_say(self):
+        for text in ("Sorry, This job posting is no longer available.", "This position is no longer active", "This job has expired",
+                     "Sorry this job is no longer available.", "Hmm, we couldn't find this job", "Sorry, this job is not available in your region",
+                     "This job is not allowed to be viewed", "Anunțul a expirat"):
+            self.assertTrue(links.says_closed(text), text)
+        for text in ("Java Intern", "Apply now. The position is open until filled.", "You find bugs before they are closed.",
+                     "x " * 1500 + "This job has expired"):
+            self.assertFalse(links.says_closed(text), text)
+
+    def test_sent_away_from_the_job(self):
+        self.assertTrue(links.lost("https://a.b/job/vulcury/intern-123", "https://a.b/company/vulcury"))
+        self.assertTrue(links.lost("https://a.b/careers/214", "https://a.b/careers"))
+        self.assertFalse(links.lost("https://a.b/job/123", "https://a.b/en/job/123-java-intern"))
+        self.assertFalse(links.lost("https://a.b/job/123", "https://other.com/apply"))
+
+    def test_never_opens_linkedin_even_behind_a_forwarding_link(self):
+        answer = mock.Mock(is_redirect=True, headers={"location": "https://www.linkedin.com/jobs/view/1"})
+        con, browser = db.connect(":memory:"), mock.Mock()
+        self.addCleanup(con.close)
+        with mock.patch.object(links.requests, "get", return_value=answer) as get:
+            links.check(con, browser, [{"key": "f:1", "url": "https://freehire.me/go/1", "title": "a", "company": "b"}])
+        self.assertEqual([c.args[0] for c in get.call_args_list], ["https://freehire.me/go/1"])
+        browser.html.assert_not_called()
+        self.assertEqual(db.closed_links(con), set())  # can't tell = stays in the lists
+
+    def test_linkedin_copy_goes_when_the_companys_own_page_is_closed(self):
+        con = db.connect(":memory:")
+        self.addCleanup(con.close)
+        rows = [{"key": k, "url": u, "title": t, "company": c} for k, u, t, c in [
+            ("f:1", "https://ibm.example/1", "Data Intern", "IBM"), ("li:1", "https://www.linkedin.com/jobs/view/1", "Data Intern", "IBM Romania"),
+            ("f:2", "https://b.example/2", "Web Intern", "B"), ("f:3", "https://b.example/3", "Web Intern", "B"),
+            ("li:2", "https://www.linkedin.com/jobs/view/2", "Web Intern", "B")]]
+        answers = {"https://ibm.example/1": True, "https://b.example/2": True, "https://b.example/3": False}
+        with mock.patch.object(links, "closed", lambda url: (answers.get(url), url)):
+            links.check(con, mock.Mock(), rows)
+        self.assertEqual(db.closed_links(con), {"f:1", "li:1", "f:2"})  # B has another copy that is open
+
+
+if __name__ == "__main__":
+    unittest.main()

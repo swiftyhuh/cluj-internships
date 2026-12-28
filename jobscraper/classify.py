@@ -1,0 +1,322 @@
+"""Decide if a posting is a CS internship we want, and label it for the website."""
+import re
+import unicodedata
+
+from . import config
+from .model import Job
+
+
+def norm(s: str) -> str:
+    """lowercase, one line, Romanian diacritics stripped (ș -> s), so one regex covers RO and EN text."""
+    return " ".join(unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower().split())
+
+
+def rx(pattern: str) -> re.Pattern:
+    return re.compile(pattern)
+
+
+INTERN = rx(r"\b(interns?|internships?|interships?|stagiar\w*|stagiu|practica|trainee\w*|working student|werkstudent\w*"
+            r"|summer student|co-?op|apprentice\w*|student (?:job|program\w*|position|worker|assistant)|studentische\w*"
+            r"|academy|bootcamp|pre-?employment"  # company academies / training programs
+            # other languages: FR/NL stage(-iaire), alternance, DE Praktikum, ES practicas/practicante/becario,
+            # PT estagio/estagiario, IT tirocinio, PL staz/stazysta
+            r"|stage|stagiaire|stagiair|alternance|praktik\w*|practicas|practicante|becari[oa]|estagi\w*|tirocin\w*"
+            r"|stagista|staz\w*|apprentie?|pasant\w*)\b")
+NOT_INTERN = rx(r"\b(senior|sr|lead|principal|staff|manager|head|director|architect|coordinator|mentor|recruiter)\b"
+                r"(?!.* intern(?:ship)?\b(?! program))"  # "Cloud Architect Internship" is one, "Internship Manager" isn't
+                r"|graduate (?:program|programme|scheme)")  # graduate programs need a finished degree
+# The text itself calls the job an internship ("previous internship" or "our interns" in a regular job don't count).
+INTERN_TEXT = rx(r"\binternship (?:duration|type|period)\b|\b(?:month|months|week|weeks|remote|paid|engineering|this) internship\b"
+                 r"|\b(?:as an?|seeking an?|looking for an?)\b[^.]{0,80} intern\b|\b(?:type|level|employment)\W+intern(?:ship)?\b")
+# Explicitly unpaid postings go to the "Left out" tab. Postings that don't mention pay stay.
+UNPAID_TITLE = rx(r"\b(unpaid|voluntar\w*|volunteer\w*|neplatit\w*|neremunerat\w*)\b")
+UNPAID_DESC = rx(r"\bunpaid\b|\bneplatit|\bneremunerat|fara (?:remuneratie|plata)|pe baza de voluntariat"
+                 r"|(?:is|are) not paid|volunteer (?:position|role|basis|internship)|on a voluntary basis")
+
+# Areas found in the title. Order matters only for display.
+TITLE_AREAS = {
+    "Backend": r"back-?end|server-side|\bapi\b|\bjava\b(?!script)|\.net\b|c#|golang|node\.?js|django|spring boot|spring framework|\bphp\b|\bruby\b|\brust\b",
+    "Frontend": r"front-?end|\breact|angular|\bvue|javascript|typescript|web develop|\bweb\b|\bui developer",
+    "Full-stack": r"full-?stack",
+    "Mobile": r"mobile|android|\bios\b|flutter|kotlin|\bswift\b",
+    "Data / AI": r"\bdata\b|machine learning|\bml\b|\bai\b|artificial intelligence|deep learning|\bllm|computer vision|\bnlp\b"
+                 r"|analytics|business intelligence|\bbi\b|statistic",
+    "Cybersecurity": r"secur|cyber|\bsoc\b|penetration|pentest|infosec|threat|malware",
+    "Database": r"database|\bdba\b|\bsql\b|postgres|mongodb",
+    "DevOps / Cloud": r"devops|cloud|\bsre\b|site reliability|infrastructure|kubernetes|\baws\b|azure|\bgcp\b|platform engineer"
+                      r"|linux|network",
+    "QA / Testing": r"\bqa\b|quality assurance|\btest(?:er|ing)?\b|\bsdet\b",
+    "Embedded / Hardware": r"embedded|firmware|hardware|fpga|electronic|electrical|\bvlsi\b|\basic\b|semiconductor|automotive"
+                           r"|autosar|microcontroller|robotic|\bpcb\b|digital design|analog",
+    "Software (general)": r"software|develop|programmer|programar|programming|engineer|inginer|\bit\b|computer science"
+                          r"|informati[ck]|\bcoding\b|\btech\b|technolog|r&d|research|python|c\+\+"
+                          # RO, ES, PT, DE, IT, NL, PL
+                          r"|programator|dezvoltator|desarrollador|desarrollo|desenvolv|programad|entwickl|sviluppator|sviluppo|ontwikkel|programist",
+}
+# Description text is noisier ("ai" is Romanian for "you have", "data" means "date"), so only strong phrases here.
+DESC_AREAS = {
+    "Backend": r"back-?end develop|\bjava\b(?!script)|spring boot|\.net\b|node\.?js|django|golang",
+    "Frontend": r"front-?end develop|\breact\b|angular|\bvue\b|typescript",
+    "Full-stack": r"full-?stack",
+    "Mobile": r"android develop|ios develop|flutter|kotlin|mobile develop",
+    "Data / AI": r"machine learning|data scien|data engineer|data analy|deep learning|artificial intelligence|computer vision",
+    "Cybersecurity": r"cyber ?secur|information security|penetration test|security operations",
+    "Database": r"database|\bsql\b",
+    "DevOps / Cloud": r"devops|kubernetes|\baws\b|azure|\bgcp\b|ci/cd|terraform",
+    "QA / Testing": r"quality assurance|test automation|software testing|\bqa\b",
+    "Embedded / Hardware": r"embedded|firmware|microcontroller|fpga|autosar",
+    "Software (general)": r"software develop|software engineer|programming|computer science|informatica|python|c\+\+",
+}
+TITLE_AREAS = {k: rx(v) for k, v in TITLE_AREAS.items()}
+DESC_AREAS = {k: rx(v) for k, v in DESC_AREAS.items()}
+
+# Titles that are clearly not CS. They only drop a job whose title matched nothing more specific than "Software (general)".
+NON_CS = rx(r"financ|account|audit|\btax\b|legal|lawyer|\bhr\b|human resources|recruit|talent|marketing|\bsales\b|procurement"
+            r"|purchas|buyer|supply chain|logistic|customer|communication|\bpr\b|office|administrativ|mechanical|civil\b"
+            r"|chemical|process engineer|manufacturing|production|quality engineer|constructi|constructor|graphic|interior|\bux\b"
+            r"|product design|business analyst|product (?:manager|owner)|project manag|consult|operation|treasury"
+            r"|controlling|payroll|business develop|negocio|ventas|vendas|vertrieb|advisory|help ?desk|service desk|it support|technical support|desktop support|pre-?sales")
+
+# Clearly CS whatever else the title says ("Software Engineer Intern, Trading Systems", "Working Student Production IT").
+CS_ANYWAY = rx(r"software (?:engineer|develop)|softwareentwick|programmer|programming|computer science|(?:production|manufacturing) it\b")
+
+# Titles with these are never CS internships, even with a tech word in them ("Area Sales Engineer (Electronic...)").
+NON_CS_HARD = rx(r"\bsales\b|marketing|procurement|purchas|buyer|legal|lawyer|juridic|accountant|contabil|recruit|market research|\btrad(?:er|ing)\b|evenimente"
+                 r"|finanzas|surveyor|electrician|electrical apprentice|field service|digital media|ecolog|network management")
+
+TECH = {
+    "Java": r"\bjava\b(?!script)", "Python": r"python", "C/C++": r"c\+\+|\bembedded c\b|\bc programming",
+    "C#/.NET": r"c#|\.net\b", "JavaScript/TS": r"javascript|typescript", "React": r"\breact", "Angular": r"angular",
+    "Node.js": r"node\.?js", "SQL": r"\bsql\b|postgres|mysql", "Go": r"golang", "Rust": r"\brust\b",
+    "Kotlin": r"kotlin", "Swift": r"\bswift\b", "PHP": r"\bphp\b", "Cloud": r"\baws\b|azure|\bgcp\b|google cloud",
+    "Linux": r"linux", "Docker/K8s": r"docker|kubernetes",
+}
+TECH = {k: rx(v) for k, v in TECH.items()}
+
+LANGS = {"German": "german|deutsch|germana", "Hungarian": "hungarian|magyar|maghiara", "French": "french|francais|franceza",
+         "Dutch": "dutch", "Italian": "italian|italiana", "Spanish": "spanish|spaniola", "Polish": "polish",
+         "Czech": "czech", "Swedish": "swedish", "Danish": "danish", "Norwegian": "norwegian", "Finnish": "finnish",
+         "Japanese": "japanese", "Chinese": "chinese|mandarin", "Portuguese": "portuguese", "Russian": "russian",
+         "Turkish": "turkish", "Greek": "greek", "Korean": "korean", "Arabic": "arabic", "Hebrew": "hebrew"}
+_L = "|".join(LANGS.values())
+LANG_REQ = [
+    rx(rf"(?:fluent|native|proficien\w*|excellent|very good|good|business|working|advanced|strong|command of|knowledge of)"
+       rf"\W+(?:\w+\W+){{0,2}}?({_L})\b"),
+    rx(rf"\b({_L})(?: language)?(?: skills)?(?: is)? (?:required|mandatory|a must|is a must|\(?[bc][12]\b)"),
+    rx(rf"\blimba (?:\w+ )?({_L})"),
+]
+# Common short words per language, to tell which language a posting is written in.
+STOPWORDS = {
+    "English": "the and to of for with you we are our is in on will your this",
+    "Romanian": "si de la in pentru cu este sau care din pe vei ai nostru noastra",
+    "German": "und wir sie mit fur der die das ist bei auf ein eine zu",
+    "French": "le la les des et vous nous pour avec une est dans sur du au",
+    "Spanish": "el los las y para con una es del por nuestro tu como",
+    "Italian": "il gli per con una della sono che nel alla dei",
+    "Dutch": "het een en van wij jij voor met zijn je onze",
+    "Portuguese": "nao voce para com uma os das dos nosso sua",
+    "Polish": "i w na z do jest sie ze nie oraz dla",
+}
+STOPWORDS = {k: set(v.split()) for k, v in STOPWORDS.items()}
+
+
+def posting_language(text: str) -> str:
+    words = re.findall(r"[a-z]+", text)
+    if len(words) < 40:
+        return ""
+    return max(STOPWORDS, key=lambda lang: sum(w in STOPWORDS[lang] for w in words))
+
+US_ONLY = rx(r"\b(?:us|u\.s\.|usa|united states|uk|canada)[- ]only|must (?:be )?(?:located|based|reside|live) in the"
+             r" (?:us|u\.s\.|united states|uk|canada)|authori[sz]ed to work in the (?:us|u\.s\.|united states)"
+             r"|\bu\.?s\.? citizen|green card|security clearance")
+OPEN_REGION = rx(r"anywhere|worldwide|global|europe|\beu\b|emea|romania|\bcet\b|\beet\b|international")
+# The text says anyone can apply, whatever country the site put on the job ("anywhere in India" and "for up to 3 weeks" don't count).
+_ANYWHERE = (r"(?:anywhere|any (?:country|location)|worldwide|globally)\b"
+             r"(?! (?:in|within|across|inside) (?!(?:the )?(?:world|globe|europe|eu\b))| for (?:up to|\d)| where we)")
+OPEN_TEXT = rx(rf"\bhir(?:e|es|ing) (?:(?:people|talent|remotely) )?(?:from |in )?{_ANYWHERE}"
+               rf"|\b(?:work|working|apply|join us|join)[- ]from[- ]{_ANYWHERE}|\bbased {_ANYWHERE}"
+               rf"|\bopen to (?:all )?(?:\w+ ){{0,2}}{_ANYWHERE}"
+               r"|\bremote ?[(,:/-]+ ?(?:global|worldwide|anywhere|europe|emea)\b(?! (?:in|within) (?!(?:the )?(?:world|europe)))|\bopen worldwide"
+               rf"|\b(?:students|candidates|applicants|researchers)[^.]{{0,40}} {_ANYWHERE} (?:are|can|may)\b"
+               r"|available from: (?:europe|emea|worldwide|anywhere)|fully remote (?:in|within|across) europe")
+LIMITED = rx(r"(?:must|only)[^.]{0,30} (?:reside|live|located|based)\b(?![^.]{0,40}(?:europe|romania))"
+             r"|(?:authori[sz]\w+|eligible|right) to work\b|(?:ready|willing|able|have) to relocate|enrolled[^.]{0,80} in the (?:us|u\.s\.|united states|uk)\b")
+UBB_NOTICE = "UBB announcement"  # company name we give the faculty's own posts; always shown
+NO_PLACE = {"", "remote", "remote job", "not stated"}  # says nothing about who may apply
+CLUJ = rx(r"cluj|floresti|apahida|baciu")
+ROMANIA = rx(r"romania|bucure|bucharest|timisoara|\biasi\b|brasov|sibiu|craiova|oradea")
+EU = set("AT BE BG CH CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT SE SI SK".split())  # Swiss rules are the same for us
+NOT_ABROAD = rx(r"ph\.?d|doctora|master|\bmba\b|werkstudent|working student|apprentic|alternan")
+UNPAID = "it's unpaid"
+FEE = "it asks you to pay a fee"
+HIDDEN = "you hid this company"
+ASKS_FEE = rx(r"\b(?:registration|certificat(?:e|ion)|enrol(?:l?ment)?|training|program(?:me)?|course|internship|joining|onboarding) fees?\b")
+NO_FEE = rx(r"\b(?:no|not|never|without|free|cover\w*|reimburs\w*|sponsor\w*|waive\w*|we pay)\b")  # "we cover certification fees"
+ELSEWHERE = "it's not in Cluj or remote"
+
+HYBRID = rx(r"\bhybrid\b(?! (?:multi-?)?cloud)|\bhibrid\b")
+REMOTE = rx(r"\bremote\b|work from home|\bwfh\b|de acasa|la distanta|telemunca")
+PART = rx(r"part[- ]time|half[- ]time|\b(?:16|20|24|25|30) ?(?:h|hours|ore)(?:/| per | pe |\b)|norma (?:redusa|partiala)"
+          r"|program redus|\b[46] ?(?:ore|hours)(?:/| per | pe )(?:zi|day)")
+FULL = rx(r"full[- ]time|\b40 ?(?:h|hours|ore)\b|norma intreaga|\b8 ?(?:ore|hours)(?:/| per | pe )(?:zi|day)")
+
+
+def is_internship(job: Job) -> bool:
+    title = norm(job.title)
+    # freehire guesses the level and often labels regular jobs as internships; trust it only for the few Cluj ones
+    labelled = job.level == "internship" and (job.source != "freehire" or CLUJ.search(norm(job.location)))
+    labelled = labelled or job.level == "internship" and INTERN_TEXT.search(norm(job.description))
+    return not NOT_INTERN.search(title) and bool(labelled or INTERN.search(title))
+
+
+def areas(job: Job) -> list[str]:
+    title = norm(job.title)
+    if NON_CS_HARD.search(title) and not CS_ANYWAY.search(title):
+        return []
+    found = [a for a, r in TITLE_AREAS.items() if r.search(title)]
+    specific = [a for a in found if a != "Software (general)"]
+    if specific:
+        return specific
+    if NON_CS.search(title) and not CS_ANYWAY.search(title):
+        return []
+    if found:
+        return found
+    desc = norm(job.description)  # generic title like "Summer Internship 2027": let the description decide
+    found = [a for a, r in DESC_AREAS.items() if r.search(desc)]
+    # UBB only carries offers aimed at computer-science students
+    return found or (["Software (general)"] if job.source == "ubb" else [])
+
+
+def worth_details(job: Job) -> bool:
+    """Cheap check from list-page fields alone, so we only open the detail pages of plausible postings."""
+    title = norm(job.title)
+    return is_internship(job) and not (NON_CS.search(title) and not CS_ANYWAY.search(title) and not any(
+        r.search(title) for a, r in TITLE_AREAS.items() if a != "Software (general)"))
+
+
+def work_mode(job: Job) -> str:
+    if job.mode:
+        return job.mode
+    text = norm(f"{job.title} {job.location} {job.description}")
+    if HYBRID.search(text):
+        return "hybrid"
+    if REMOTE.search(norm(f"{job.title} {job.location}")):  # description mentions of "remote" are too loose
+        return "remote"
+    return ""
+
+
+def work_time(job: Job) -> str:
+    if job.time:
+        return job.time
+    text = norm(f"{job.title} {job.description}")
+    part, full = bool(PART.search(text)), bool(FULL.search(text))
+    return "full/part-time" if part and full else "part-time" if part else "full-time" if full else ""
+
+
+def other_languages(job: Job) -> list[str]:
+    text = norm(f"{job.title} {job.description}")
+    hits = {m.group(1) for r in LANG_REQ for m in r.finditer(text)}
+    hits |= {m.group(0) for m in re.finditer(rf"\b(?:{_L})\b", norm(job.title))}
+    names = {name for name, pat in LANGS.items() for h in hits if re.fullmatch(pat, h)}
+    written_in = posting_language(norm(job.description))
+    if written_in not in ("", "English", "Romanian"):
+        names.add(written_in)  # the posting itself is written in another language
+    return sorted(names)
+
+
+def no_city(job: Job) -> bool:
+    """Located just "Romania": may be Cluj (IBM writes its Cluj internships like this)."""
+    words = set(re.findall(r"\w+", norm(job.location)))
+    return bool(words) and words <= {"romania", "ro"}
+
+
+def eligibility(job: Job) -> str:
+    """Can someone living in Romania take it? yes | restricted | unclear."""
+    if CLUJ.search(norm(job.location)) or no_city(job):
+        return "yes"
+    if US_ONLY.search(norm(job.description)):
+        return "restricted"
+    where = norm(job.region or job.location).strip()
+    if where in NO_PLACE:
+        return "unclear"
+    if OPEN_REGION.search(where):
+        return "yes"
+    text = norm(f"{job.title}. {job.description}")  # some are labelled India, with "we hire globally" at the end of the text
+    return "unclear" if work_mode(job) == "remote" and OPEN_TEXT.search(text) and not LIMITED.search(text) else "restricted"
+
+
+def place(job: Job) -> str:
+    """Location bucket for the filter: Cluj-Napoca, or the country/region a remote job is tied to."""
+    if CLUJ.search(norm(job.location)):
+        return "Cluj-Napoca"
+    if job.region.count(",") >= 2:  # a list of allowed countries, not "City, County, Country"
+        return "Multiple countries"
+    where = (job.region or job.location).strip()
+    if norm(where) in NO_PLACE:
+        return "Not stated"
+    if norm(where) in ("anywhere", "worldwide"):
+        return "Anywhere"
+    return where.split(",")[-1].strip()
+
+
+def asks_fee(job: Job) -> bool:
+    text = norm(job.description)
+    return any(not NO_FEE.search(text[max(0, m.start() - 50):m.end() + 40]) for m in ASKS_FEE.finditer(text))
+
+
+def hidden(job: Job) -> bool:
+    return bool(set(re.findall(r"\w+", norm(job.company))) & set(config.HIDDEN_COMPANIES))
+
+
+def drop_reason(job: Job) -> str:
+    """Why we don't want this job, '' if we do. Rule: Cluj = any work mode, everywhere else = remote only."""
+    if hidden(job):
+        return HIDDEN
+    if job.company == UBB_NOTICE:
+        return ""
+    if not is_internship(job):
+        return "the title doesn't say internship"
+    if UNPAID_TITLE.search(norm(job.title)) or UNPAID_DESC.search(norm(job.description)):
+        return UNPAID
+    if asks_fee(job):
+        return FEE
+    if not areas(job):
+        return "it doesn't look like CS"
+    if place(job) != "Cluj-Napoca" and work_mode(job) != "remote" and not no_city(job):
+        return ELSEWHERE
+    return ""
+
+
+def worth_a_look(job: Job) -> bool:
+    """A job we left out that the user should be able to check: any internship in Cluj or maybe in Cluj, and CS ones that are
+    unpaid or ask for a fee but open to the user, on-site elsewhere in Romania, or on-site in the EU (freehire.py only asks for well-known companies)."""
+    title = norm(job.title)
+    if hidden(job):
+        return False
+    if INTERN.search(title) and (CLUJ.search(norm(job.location)) or no_city(job)):
+        return True
+    if not is_internship(job) or not areas(job):
+        return False
+    if work_mode(job) == "remote":
+        return drop_reason(job) in (UNPAID, FEE) and eligibility(job) != "restricted"
+    if ROMANIA.search(norm(f"{job.location} {job.region}")):
+        return True
+    # abroad: a student job during the term, a doctorate or another language rules the user out
+    return bool(set(job.region.split(", ")) & EU) and not NOT_ABROAD.search(title) and not other_languages(job)
+
+
+def classify(job: Job) -> dict | None:
+    """Row for a wanted job, or None."""
+    return None if drop_reason(job) else describe(job)
+
+
+def describe(job: Job) -> dict:
+    """The labels the website shows and filters by."""
+    text = norm(f"{job.title} {job.description}")
+    return {
+        "title": job.title, "url": job.url, "company": job.company, "location": job.location,
+        "place": place(job), "mode": work_mode(job) or "unknown", "time": work_time(job) or "unknown",
+        "areas": areas(job), "tech": [t for t, r in TECH.items() if r.search(text)],
+        "langs": other_languages(job), "eligible": eligibility(job), "region": job.region,
+        "source": job.source, "posted": job.posted, "no_city": no_city(job) and work_mode(job) != "remote",
+    }

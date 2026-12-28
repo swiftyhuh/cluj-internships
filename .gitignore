@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+jobs.db*
+# logged-in browser sessions: treat like passwords
+.browser-profile/
+# planning notes for our own sessions
+work/

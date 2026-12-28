@@ -1,0 +1,49 @@
+"""When a job leaves the website."""
+import unittest
+
+from jobscraper import db
+from jobscraper.model import Job
+
+
+class OpenJobs(unittest.TestCase):
+    def setUp(self):
+        self.con = db.connect(":memory:")
+        self.addCleanup(self.con.close)
+        self.scan("2026-12-01", ["a", "b"])
+
+    def scan(self, day, ids, complete=True):
+        for i in ids:
+            db.upsert(self.con, Job("s", i, "u", i), day)
+        db.record_run(self.con, "s", day, len(ids), complete)
+
+    def ids(self, oldest="2026-11-15"):
+        return sorted(j.id for j, _ in db.open_jobs(self.con, oldest))
+
+    def test_dropped_after_two_complete_scans_miss_it(self):
+        self.scan("2026-12-02", ["a"])
+        self.assertEqual(self.ids(), ["a", "b"])  # one miss can be a glitch
+        self.scan("2026-12-03", ["a"])
+        self.assertEqual(self.ids(), ["a"])
+
+    def test_shortened_text_never_replaces_the_full_one(self):
+        for text in ("full text of the job", "full te"):
+            db.upsert(self.con, Job("s", "a", "u", "a", description=text), "2026-12-01")
+        self.assertEqual(db.open_jobs(self.con, "")[0][0].description, "full text of the job")
+
+    def test_found_when_saved_not_when_the_scan_began(self):
+        # or a page opened during the scan counts the later jobs as already seen, and New never shows them
+        self.assertGreater(db.open_jobs(self.con, "")[0][1], "2026-12-01T23:59:59")
+        first = db.open_jobs(self.con, "")[0][1]
+        self.scan("2026-12-02", ["a"])
+        self.assertEqual(db.open_jobs(self.con, "")[0][1], first)  # finding it again doesn't make it new
+
+    def test_partial_or_broken_scans_drop_nothing(self):
+        for day in ("2026-12-02", "2026-12-03", "2026-12-04"):
+            self.scan(day, [], complete=False)
+        self.assertEqual(self.ids(), ["a", "b"])
+        self.assertEqual(self.ids(oldest="2026-12-02"), [])  # but nothing stays unseen forever
+        self.assertEqual(db.usual_count(self.con, "s"), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

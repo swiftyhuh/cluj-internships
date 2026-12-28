@@ -1,0 +1,231 @@
+"""The website: which jobs it shows, what it accepts, and that other websites can't use it."""
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from jobscraper import config, db, web
+from jobscraper.model import Job
+
+
+class Web(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for p in (mock.patch.object(config, "DB_PATH", Path(tmp.name) / "jobs.db"), mock.patch.object(web, "_open", (None, []))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.con = db.connect(str(config.DB_PATH))
+        self.addCleanup(self.con.close)
+        self.now = web.datetime.now().isoformat(timespec="seconds")
+
+    def job(self, id, title="Java Intern", company="Acme", location="Cluj-Napoca", source="s", when=None, **kw):
+        db.upsert(self.con, Job(source, id, "https://x.y/" + id, title, company, location, **kw), when or self.now)
+        self.con.commit()
+
+    def test_same_job_on_two_sites_shows_once_with_the_useful_copy(self):
+        self.job("1", location="Berlin", mode="remote")
+        self.job("2", source="t", time="part-time")
+        (row,) = web.all_rows(self.con)
+        self.assertEqual((row["place"], row["sources"], row["time"]), ("Cluj-Napoca", ["s", "t"], "part-time"))
+
+    def test_application_stays_after_the_job_closes(self):
+        self.job("1", when="2020-01-01")
+        self.job("2", title="Accountant", when="2020-01-01")  # not CS, but the user applied
+        self.assertEqual(web.all_rows(self.con), [])
+        for key in ("s:1", "s:2"):
+            web.save(self.con, {"key": key, "status": "applied", "applied_on": "2026-12-01", "notes": "hi"})
+        rows = web.all_rows(self.con)
+        self.assertEqual([(r["status"], r["notes"], r["closed"]) for r in rows], [("applied", "hi", True)] * 2)
+
+    def test_status_covers_the_same_job_found_again_elsewhere(self):
+        self.job("1")
+        web.save(self.con, {"key": "s:1", "deleted": "2026-12-23T02:00:00"})
+        self.job("9", source="t")
+        self.assertEqual([(r["key"], r["deleted"]) for r in web.all_rows(self.con)], [("s:1", "2026-12-23T02:00:00")])
+
+    def test_deleting_keeps_everything_for_restoring(self):
+        self.job("1")
+        web.save(self.con, {"key": "s:1", "status": "applied", "applied_on": "2026-12-01", "notes": "hi"})
+        mine = {"key": "s:1", "status": "applied", "applied_on": "2026-12-01", "notes": "hi"}
+        for deleted in ("2026-12-23T02:00:00", ""):
+            web.save(self.con, {**mine, "deleted": deleted})
+            web.save(self.con, mine)  # a save that doesn't mention it leaves it where it is
+            (row,) = web.all_rows(self.con)
+            self.assertEqual((row["deleted"], row["status"], row["notes"]), (deleted, "applied", "hi"))
+        with self.assertRaises(ValueError):
+            web.save(self.con, {**mine, "deleted": "yesterday"})
+
+    def test_rewritten_texts_survive_scans_and_still_match_other_sites(self):
+        self.job("1")
+        web.save(self.con, {"key": "s:1", "status": "saved", "edits": {"title": "My title"}})
+        self.job("1", title="Java Intern (new)")                          # the next scan brings the site's text again
+        self.job("9", source="t", title="Java Intern (new)")              # and another site lists it too
+        web.save(self.con, {"key": "s:1", "status": "applied"})           # a save without edits keeps them
+        self.assertEqual([(r["key"], r["title"], r["edits"]) for r in web.all_rows(self.con)],
+                         [("s:1", "Java Intern (new)", {"title": "My title"})])
+        for bad in ({"url": "x"}, {"title": 5}, ["title"]):
+            with self.assertRaises(ValueError):
+                web.save(self.con, {"key": "s:1", "status": "saved", "edits": bad})
+
+    def test_last_contact_is_kept_by_saves_that_dont_mention_it(self):
+        self.job("1")
+        web.save(self.con, {"key": "s:1", "status": "applied", "applied_on": "2026-12-01", "contact_on": "2026-12-11"})
+        web.save(self.con, {"key": "s:1", "status": "ghosted", "applied_on": "2026-12-01"})
+        self.assertEqual([(r["status"], r["contact_on"]) for r in web.all_rows(self.con)], [("ghosted", "2026-12-11")])
+        with self.assertRaises(ValueError):
+            web.save(self.con, {"key": "s:1", "status": "applied", "contact_on": "yesterday"})
+
+    def test_two_applications_with_the_same_title_stay_separate(self):
+        for i in "12":
+            self.job(i)
+            web.save(self.con, {"key": f"s:{i}", "status": "applied"})
+        self.assertEqual(len(web.all_rows(self.con)), 2)
+
+    def test_add_by_hand(self):
+        url = "https://www.linkedin.com/jobs/collections/recommended/?currentJobId=4503104701&x=1"
+        web.add(self.con, {"title": "Intern", "company": "IBM", "url": url})
+        self.assertEqual([r["key"] for r in web.all_rows(self.con)], ["linkedin:4503104701"])
+        for bad in ({"title": "Intern", "company": "IBM", "url": url}, {"title": "", "company": "x"},
+                    {"title": "a", "company": "b", "url": "javascript:alert(1)"}):
+            with self.assertRaises(ValueError):
+                web.add(self.con, bad)
+
+    def test_adding_a_deleted_job_brings_it_back(self):
+        job = {"title": "Intern", "company": "IBM", "url": "https://www.linkedin.com/jobs/view/4503104701"}
+        web.add(self.con, job)
+        web.save(self.con, {"key": "linkedin:4503104701", "notes": "hi", "deleted": "2026-12-23T02:00:00"})
+        web.add(self.con, job)
+        self.assertEqual([(r["status"], r["notes"], r["deleted"]) for r in web.all_rows(self.con)], [("saved", "hi", "")])
+
+    def test_left_out_jobs_can_be_checked_but_never_hide_a_wanted_copy(self):
+        self.job("1", title="Finance Intern")                                  # Cluj, called an internship: worth a look
+        self.job("2", title="Finance Intern", company="B", location="Berlin")  # not here
+        self.job("3", title="Intern Developer", company="C", location="Iasi")          # CS elsewhere in Romania
+        self.job("4", title="Data Intern", company="IBM", location="Romania", mode="hybrid")
+        self.job("5", title="Data Intern", company="IBM", source="t")
+        rows = {r["key"]: r for r in web.all_rows(self.con)}
+        self.assertEqual(sorted(rows), ["s:1", "s:3", "t:5"])
+        self.assertIn("CS", rows["s:1"]["left_out"])
+        self.assertNotIn("left_out", rows["t:5"])
+
+    def test_on_site_jobs_in_two_cities_stay_apart(self):
+        for i, city in enumerate(("Bucharest", "Iasi")):
+            self.job(str(i), title="Software Intern", company="Microsoft", location=city)
+        self.assertEqual(len(web.all_rows(self.con)), 2)
+
+    def test_job_whose_page_is_closed_leaves_the_lists(self):
+        self.job("1")
+        self.job("2", company="B", location="Berlin", mode="remote")
+        self.assertEqual(len(web.all_rows(self.con)), 2)
+        for key in ("s:1", "s:2"):
+            db.record_link(self.con, key, True, self.now)
+        self.assertEqual([(r["key"], r["left_out"]) for r in web.all_rows(self.con)], [("s:1", web.CLOSED)])  # Cluj: can be checked
+        web.save(self.con, {"key": "s:1", "status": "applied"})
+        self.assertTrue(web.all_rows(self.con)[0]["closed"])
+
+    def test_added_job_says_whether_the_scan_had_it(self):
+        db.record_run(self.con, "s", self.now, 3, True)
+        self.job("1")
+        self.job("2", title="Marketing Intern", company="Beta")
+        self.job("3", title="Senior Developer", company="Gamma Romania")
+        url = "https://www.linkedin.com/jobs/view/4503104701"
+        later = web.datetime.now() + web.timedelta(minutes=1)  # added after the scan, not in the same second
+        with mock.patch.object(web, "datetime", mock.Mock(now=lambda: later)):
+            for title, company, link in (("Java Intern", "ACME", ""), ("Marketing Intern", "Beta", ""), ("Intern", "Gamma", ""),
+                                         ("Intern", "Delta", url), ("Web Intern", "Delta", "")):
+                web.add(self.con, {"title": title, "company": company, "url": link})
+        notes = [r[0] for r in self.con.execute("SELECT scan_note FROM tracking ORDER BY rowid")]
+        self.assertEqual(notes[0], web.HAD)
+        for note, words in zip(notes[1:], ("left it out: it doesn't look like CS", "reads other jobs from Gamma",
+                                           "no site we read lists Delta", "no site we read lists Delta")):
+            self.assertIn(words, note)
+
+    def test_http(self):
+        self.job("1")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        host = f"localhost:{web.PORT}"
+
+        def call(method, path, body=None, **headers):
+            c = HTTPConnection("127.0.0.1", server.server_port)
+            c.request(method, path, body, {"Host": host, **headers})
+            r = c.getresponse()
+            data = r.read()
+            c.close()
+            return r.status, data
+        good, js = json.dumps({"key": "s:1", "status": "saved"}), {"Content-Type": "application/json"}
+        self.assertEqual(call("GET", "/")[0], 200)
+        self.assertEqual(call("GET", "/api/jobs", Host="evil.example")[0], 403)
+        self.assertEqual(call("POST", "/api/save", good, **{"Content-Type": "text/plain"})[0], 403)  # what other sites can send
+        for bad in ("nope", "[]", '{"key":"s:404","status":"saved"}', '{"key":"s:1","status":"x"}', '{"key":"s:1","notes":5}'):
+            self.assertEqual(call("POST", "/api/save", bad, **js)[0], 400, bad)
+        self.assertEqual(call("POST", "/api/save", good, **js)[0], 200)
+        self.assertEqual(json.loads(call("GET", "/api/jobs")[1])["jobs"][0]["status"], "saved")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_pay(self):
+        html = web.PAGE.read_text()
+        cases = {
+            "Salary: 4000 EUR per month.": "4000 EUR per month",
+            "The salary range is 134,000-164,000 RON + equity": "134,000-164,000 RON",
+            "Learning budget of 500 EUR per year. Meal tickets worth 30 RON": "Not stated",
+            "Learning budget of 500 EUR per year. Earn €900/month": "€900/month",
+            "This internship is paid.": "Paid, amount not stated",
+            "This is not a paid internship": "Not stated",
+            "25 days of paid leave": "Not stated",
+        }
+        code = html[html.index("const RANGE ="):html.index("const LENGTH =")]
+        code += f"console.log(JSON.stringify({json.dumps(list(cases))}.map(description => payOf({{description}}))))"
+        out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(dict(zip(cases, json.loads(out))), cases)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_best_match(self):
+        html = web.PAGE.read_text()
+        good = {"status": "", "eligible": "yes", "langs": [], "tech": ["React", "SQL", "Java"], "description": "Student or graduate"}
+        jobs = [good, {**good, "tech": ["React", "Java"]}, {**good, "eligible": "unclear"}, {**good, "langs": ["German"]},
+                {**good, "status": "applied"}, {**good, "description": "Open to PhD students"}]
+        code = html[html.index("const mine ="):html.index("const VIEWS =")] + html[html.index("const NOT_ME ="):html.index("// Clearing the trash")]
+        code += 'mySkills = ["Python", "React", "SQL"];'
+        code += f"console.log(JSON.stringify({json.dumps(jobs)}.map(match)))"
+        out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [["React", "SQL"], [], [], [], [], []])
+        code += ";console.log(JSON.stringify([['★ Apply', ''], ['call them', ''], ['★ Apply', 'applied']].map(([notes, status]) => pick({notes, status}))))"
+        out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out.splitlines()[1]), [True, False, False])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_can_apply(self):
+        html = web.PAGE.read_text()
+        cases = {
+            "": True,
+            "Currently enrolled in a Bachelor's degree program": True,
+            "Based in Romania. Work with us in the US market": True,
+            "Must be based in Germany, Poland or Romania": True,
+            "Must be located in Europe, with offices in Spain": True,
+            "You are enrolled at a German university": False,
+            "For students currently enrolled in an engineering program in the United States": False,
+            "Must reside in the US": False,
+            "You have the right to work in the UK": False,
+            "Final-year students only": True,
+        }
+        jobs = [{"status": "", "eligible": "yes", "langs": [], "tech": [], "description": d} for d in cases]
+        others = [{**jobs[0], "eligible": "unclear"}, {**jobs[0], "eligible": "restricted"}, {**jobs[0], "langs": ["German"]}, {**jobs[0], "status": "applied"}]
+        code = html[html.index("const mine ="):html.index("const VIEWS =")] + html[html.index("const NOT_ME ="):html.index("// Clearing the trash")]
+        code += f"console.log(JSON.stringify({json.dumps(jobs + others)}.map(canApply)))"
+        out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(dict(zip(cases, out)), cases)
+        self.assertEqual(out[len(cases):], [False] * 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

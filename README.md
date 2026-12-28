@@ -1,0 +1,45 @@
+# Job scraper
+
+Finds computer science internships in Cluj-Napoca (on-site, hybrid or remote) and remote ones anywhere, and keeps track of
+your applications. Everything runs on your own computer: the scan, the website and your data.
+
+- Reads job sites (freehire, eJobs, Hipo, BestJobs, juniors.ro, Himalayas and others), the announcements of UBB's Faculty of
+  Mathematics and Computer Science, and the careers pages of Cluj software companies.
+- Removes duplicates, checks that jobs are still open, and says who can apply, the hours, the pay and the languages.
+- Shows what it left out and why, so you can check.
+- Tracks what you saved and applied to, and when to follow up.
+
+## Install
+
+You need Linux, [uv](https://docs.astral.sh/uv/) and Google Chrome (`google-chrome-stable`).
+
+    uv sync
+
+## Use
+
+    uv run python -m jobscraper             # scan every site; the first time takes the longest
+    uv run python -m jobscraper web         # open the website
+    uv run python -m jobscraper --hours 24  # only jobs posted in the last 24 hours
+    uv run python -m jobscraper login       # sign in to job sites by hand (juniors.ro shows only 6 jobs without it)
+    uv run python -m jobscraper --help      # the rest
+
+`./internships` also opens the website, and `./internships --scan` scans at the same time.
+
+Indeed asks you to prove you're human. Run `uv run python -m jobscraper --show indeed` and tick the box yourself; without
+that it is skipped.
+
+## Settings
+
+At the top of `jobscraper/config.py`:
+
+- `SKILLS`: jobs that ask for at least two of them get a green bookmark.
+- `HIDDEN_COMPANIES`: companies you never want to see.
+- `LINKEDIN`: off. LinkedIn forbids automated browsing and can restrict or close your account, so turning it on is at your own risk.
+
+## Your data
+
+Jobs and applications are in `jobs.db`, and your signed-in browser sessions in `.browser-profile/`. Git ignores both. Never share them.
+
+## Tests
+
+    uv run python -m unittest discover -s tests

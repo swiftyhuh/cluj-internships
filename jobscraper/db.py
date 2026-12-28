@@ -1,0 +1,123 @@
+import json
+import sqlite3
+from dataclasses import astuple, fields
+from datetime import datetime
+
+from .model import Job
+
+COLS = [f.name for f in fields(Job)]
+
+
+def connect(path: str) -> sqlite3.Connection:
+    con = sqlite3.connect(path, timeout=60)  # another run may be writing; wait instead of failing
+    con.row_factory = sqlite3.Row
+    con.execute(
+        f"CREATE TABLE IF NOT EXISTS jobs (key TEXT PRIMARY KEY, {', '.join(c + ' TEXT' for c in COLS)},"
+        " first_seen TEXT, last_seen TEXT)"
+    )
+    # complete = the scan covered everything the site lists, so a job it didn't return is probably closed
+    con.execute("CREATE TABLE IF NOT EXISTS runs (source TEXT, started TEXT, saved INTEGER, complete INTEGER,"
+                " warning TEXT, PRIMARY KEY (source, started))")
+    # jobs whose own page we opened (links.py)
+    con.execute("CREATE TABLE IF NOT EXISTS links (key TEXT PRIMARY KEY, closed INTEGER, checked TEXT)")
+    # the user's applications; status '' = none
+    con.execute("CREATE TABLE IF NOT EXISTS tracking (key TEXT PRIMARY KEY, status TEXT, notes TEXT, applied_on TEXT,"
+                " edits TEXT, contact_on TEXT, scan_note TEXT, deleted TEXT)")
+    have = [c["name"] for c in con.execute("PRAGMA table_info(tracking)")]
+    for column in ("edits", "contact_on", "scan_note", "deleted"):  # added after the first version
+        if column not in have:
+            con.execute(f"ALTER TABLE tracking ADD COLUMN {column} TEXT")
+    return con
+
+
+def has_description(con: sqlite3.Connection, key: str) -> bool:
+    row = con.execute("SELECT description FROM jobs WHERE key = ?", (key,)).fetchone()
+    return bool(row and row["description"])
+
+
+def upsert(con: sqlite3.Connection, job: Job, now: str) -> None:
+    # A field the source left empty this time keeps its stored value (e.g. description fetched on an earlier run).
+    updates = ", ".join(f"{c} = COALESCE(NULLIF(excluded.{c}, ''), jobs.{c})" for c in COLS if c != "description")
+    # some lists only carry the start of the text: keep the longer one
+    updates += (", description = CASE WHEN LENGTH(excluded.description) >= LENGTH(jobs.description)"
+                " THEN excluded.description ELSE jobs.description END")
+    con.execute(
+        f"INSERT INTO jobs (key, {', '.join(COLS)}, first_seen, last_seen)"
+        f" VALUES (?, {', '.join('?' * len(COLS))}, ?, ?)"
+        f" ON CONFLICT(key) DO UPDATE SET {updates}, last_seen = excluded.last_seen",
+        # first_seen is the real time, not the scan's start: the site's New tab compares it with when the page was opened
+        (job.key, *astuple(job), datetime.now().isoformat(timespec="seconds"), now),
+    )
+
+
+def record_run(con: sqlite3.Connection, source: str, started: str, saved: int, complete: bool,
+               warning: str = "") -> None:
+    con.execute("INSERT OR REPLACE INTO runs VALUES (?, ?, ?, ?, ?)", (source, started, saved, complete, warning))
+    con.commit()
+
+
+def last_run(con: sqlite3.Connection, source: str) -> str:
+    return con.execute("SELECT MAX(started) FROM runs WHERE source = ?", (source,)).fetchone()[0] or ""
+
+
+def usual_count(con: sqlite3.Connection, source: str) -> int:
+    """How many postings the last complete scan returned (before any: how many are stored)."""
+    row = con.execute("SELECT saved FROM runs WHERE source = ? AND complete ORDER BY started DESC", (source,)).fetchone()
+    return row[0] if row else con.execute("SELECT COUNT(*) FROM jobs WHERE source = ?", (source,)).fetchone()[0]
+
+
+def open_jobs(con: sqlite3.Connection, oldest: str) -> list[tuple[Job, str]]:
+    """Jobs not missed by both of their source's last two complete scans, and seen since `oldest`."""
+    rows = con.execute(
+        "SELECT * FROM jobs WHERE last_seen >= ? AND last_seen >= COALESCE((SELECT started FROM runs"
+        " WHERE source = jobs.source AND complete ORDER BY started DESC LIMIT 1 OFFSET 1), '')", (oldest,)).fetchall()
+    return [(_job(r), r["first_seen"]) for r in rows]
+
+
+def record_link(con: sqlite3.Connection, key: str, closed: bool, now: str) -> None:
+    con.execute("INSERT OR REPLACE INTO links VALUES (?, ?, ?)", (key, closed, now))
+    con.commit()
+
+
+def closed_links(con: sqlite3.Connection, since: str = "") -> set[str]:
+    """Jobs whose own page said they're closed when we last opened it."""
+    return {r[0] for r in con.execute("SELECT key FROM links WHERE closed AND checked >= ?", (since,))}
+
+
+def scanned_jobs(con: sqlite3.Connection) -> list[Job]:
+    """Everything the scans ever read, wanted or not."""
+    # a job added by hand can carry a scraped site's key; only scans stamp last_seen with a run's start time
+    return [_job(r) for r in con.execute("SELECT * FROM jobs WHERE last_seen IN (SELECT started FROM runs)"
+                                         " OR last_seen < (SELECT MIN(started) FROM runs)")]
+
+
+def _job(r: sqlite3.Row) -> Job:
+    return Job(**{c: r[c] or "" for c in COLS})
+
+
+def track(con: sqlite3.Connection, key: str, status: str, notes: str, applied_on: str, edits: dict | None = None,
+          contact_on: str | None = None, deleted: str | None = None) -> None:
+    """edits: texts the user rewrote, kept apart from the job so scans don't undo them. contact_on: last follow-up or
+    answer. deleted: when the user put it in the trash, '' = it isn't there; the rest stays, so it can be restored.
+    None = leave it as it is."""
+    con.execute("INSERT INTO tracking (key, status, notes, applied_on, edits, contact_on, deleted)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET status = excluded.status, notes = excluded.notes,"
+                " applied_on = excluded.applied_on, edits = COALESCE(excluded.edits, edits),"
+                " contact_on = COALESCE(excluded.contact_on, contact_on), deleted = COALESCE(excluded.deleted, deleted)",
+                (key, status, notes, applied_on, None if edits is None else json.dumps(edits, ensure_ascii=False), contact_on, deleted))
+    con.commit()
+
+
+def tracked_jobs(con: sqlite3.Connection) -> list[tuple[Job, str, dict]]:
+    """Every job the user gave a status or notes, or deleted, however old."""
+    rows = con.execute("SELECT jobs.*, status, notes, applied_on, edits, contact_on, scan_note, deleted FROM tracking JOIN jobs USING (key)"
+                       " WHERE status <> '' OR notes <> '' OR deleted <> ''").fetchall()
+    return [(_job(r), r["first_seen"], {**{c: r[c] or "" for c in ("status", "notes", "applied_on", "contact_on", "scan_note", "deleted")},
+                                       "edits": json.loads(r["edits"] or "{}")}) for r in rows]
+
+
+def scan_info(con: sqlite3.Connection) -> dict:
+    """When we last scanned, and what went wrong in each site's latest scan."""
+    latest = con.execute("SELECT warning, MAX(started) FROM runs GROUP BY source").fetchall()
+    return {"scanned": max((r[1] for r in latest), default=""), "warnings": [r[0] for r in latest if r[0]]}
