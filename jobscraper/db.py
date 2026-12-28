@@ -140,7 +140,13 @@ def tracked_jobs(con: sqlite3.Connection) -> list[tuple[Job, str, dict]]:
                                        "edits": json.loads(r["edits"] or "{}")}) for r in rows]
 
 
+def scan_stamp(con: sqlite3.Connection) -> str:
+    """Changes with every scan, whoever started it: an open page sees that it's behind."""
+    return repr([*con.execute("SELECT MAX(started), SUM(saved), SUM(complete) FROM runs").fetchone(),
+                 *con.execute("SELECT MAX(checked), SUM(closed) FROM links").fetchone()])
+
+
 def scan_info(con: sqlite3.Connection) -> dict:
     """When we last scanned, and what went wrong in each site's latest scan."""
     latest = con.execute("SELECT warning, MAX(started) FROM runs GROUP BY source").fetchall()
-    return {"scanned": max((r[1] for r in latest), default=""), "warnings": [r[0] for r in latest if r[0]]}
+    return {"stamp": scan_stamp(con), "scanned": max((r[1] for r in latest), default=""), "warnings": [r[0] for r in latest if r[0]]}

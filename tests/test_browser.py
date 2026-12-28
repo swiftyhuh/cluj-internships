@@ -305,6 +305,29 @@ class ScanNow(Site):
         page.evaluate("() => { visit.last = Date.now() - 5 * HOUR; comeBack(); }")  # nobody was here since
         expect(page.locator("#count")).to_have_text("1 new")
 
+    def test_a_scan_from_elsewhere_shows_by_itself_or_with_a_button_when_you_are_busy(self):
+        self.job("Java Intern")
+        self.answered()
+        page, rows, now = self.page, self.page.locator("#list .job"), datetime.now().isoformat(timespec="seconds")
+
+        def scan_elsewhere(title, posted):  # from the terminal or a timer
+            db.upsert(self.con, Job("s", title, "https://x.y/" + title, title, "Globex", "Cluj-Napoca", posted=posted), now)
+            db.record_run(self.con, "s" + title, now, 1, True)
+            page.evaluate("watchScan()")  # now, not in a minute
+        page.goto(self.url + "#2")
+        page.wait_for_selector("#list .job")
+        scan_elsewhere("Web Intern", "2020-01-01")
+        expect(page.locator("#toast")).to_contain_text("Scan done: 0 new for you, 1 to check first")
+        page.locator("#q").fill("intern")
+        scan_elsewhere("Data Intern", now[:10])
+        show = page.get_by_role("button", name="Show the new jobs")
+        expect(show).to_be_visible()
+        expect(rows).to_have_count(1)
+        show.click()
+        expect(rows).to_have_count(2)
+        expect(show).to_be_hidden()
+        expect(page.locator("#q")).to_have_value("intern")
+
     def test_what_you_do_during_the_reload_is_kept(self):
         self.job("Java Intern")
         self.answered()

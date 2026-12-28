@@ -882,8 +882,9 @@ async function comeBack() {
   $("#ask").hidden = false;
   $("#ask").focus();  // so it is read out; the keys work from anywhere
 }
-document.addEventListener("visibilitychange", comeBack);
-addEventListener("focus", comeBack);
+const back = async () => { await comeBack(); if (!document.hidden) watchScan(); };
+document.addEventListener("visibilitychange", back);
+addEventListener("focus", back);
 // U again takes back the step before, as far as the page has been open.
 function takeBack() {
   const step = undos.pop();
@@ -1077,18 +1078,19 @@ async function load(quiet) {
   $("footer").replaceChildren(...(added.length ? [el("p", {textContent: `Added by hand: ${added.length}, missed by our scan: ${missed}`})] : []), el("p", {id: "scan"}),
                               el("button", {onclick: openHelp}, "Keys", el("kbd", {ariaHidden: "true", textContent: "?"})));
   scanned = data.scanned;
+  loaded = data.stamp;
   drawScan();
   $("#trouble").textContent = data.warnings.join(", ");
   return true;
 }
 // Scan now: the website starts the same scan as the terminal, then asks how far it is.
-let scan = {}, scanned = "", watching = 0, before = null;  // before: the jobs we had when the scan began
+let scan = {}, scanned = "", watching = 0, before = null, loaded, waiting = false;  // before: the jobs we had when the scan began; loaded: the scan our jobs are from; waiting: new jobs are there, but you're busy
 function progress() {
   return !scan.site ? "Scanning" : scan.site < scan.sites ? `Scanning, site ${scan.site} of ${scan.sites}` : "Scanning, checking which jobs are still open";
 }
 function drawScan() {
   const last = scanned ? "Last scan " + new Date(scanned).toLocaleString("en-GB", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}) : "No scan yet";
-  $("#scan")?.replaceChildren(...(scan.scanning ? [progress()] : [last + "\u2003", el("button", {title: "Reads every site. Takes about 20 minutes; you can go on using the page.", onclick: scanNow}, "Scan now")]));
+  $("#scan")?.replaceChildren(...(waiting === "loading" ? ["Loading the new jobs"] : waiting ? ["Scan done\u2003", el("button", {onclick: showNew}, "Show the new jobs")] : scan.scanning ? [progress()] : [last + "\u2003", el("button", {title: "Reads every site. Takes about 20 minutes; you can go on using the page.", onclick: scanNow}, "Scan now")]));
   $("#first")?.replaceChildren(...firstScan());
 }
 const firstScan = () => scan.scanning ? [`${progress()}. The first jobs show up here in a minute or two.`]
@@ -1101,27 +1103,41 @@ async function scanNow() {
   watchScan();
 }
 const busy = () => !$("#setup").hidden || $("dialog[open]") || asking || document.activeElement.matches("input, textarea, select, [contenteditable]");
+// Looks for the end of any scan, also one from the terminal or a timer: every 4 seconds during one, else once a minute.
 async function watchScan() {
   clearTimeout(watching);
+  if (document.hidden && !scan.scanning) return;  // asked again when you're back
   let now;
   try {
     const r = await fetch("/api/scan");
     if (!r.ok) return;
     now = await r.json();
   }
-  catch { if (scan.scanning) watching = setTimeout(watchScan, 10000); return; }  // the website is being restarted: the scan may go on
-  if (now.scanning) before ??= new Set(jobs.map(j => j.key));
-  if (scan.scanning && !now.scanning) {
-    if (!await reload()) return watching = setTimeout(watchScan, 3000);
-    const n = jobs.filter(j => !before.has(j.key) && mine(j) && sure(j)).length;
+  catch { watching = setTimeout(watchScan, 10000); return; }  // the website is being restarted: a scan may go on
+  const done = !now.scanning && (scan.scanning || now.stamp !== loaded);
+  if (now.scanning || done) before ??= new Set(jobs.map(j => j.key));
+  if (done) {
+    if (!await reload()) {
+      waiting = true;
+      drawScan();
+      return watching = setTimeout(watchScan, 3000);
+    }
+    const found = jobs.filter(j => !before.has(j.key) && mine(j)), n = found.filter(sure).length;
     before = null;
-    toast(`${now.failed ? "The scan stopped with an error, which the website's terminal shows" : "Scan done"}: ${n} new for you`);
+    toast(`${now.failed ? "The scan stopped with an error, which the website's terminal shows" : "Scan done"}: ${n} new for you${found.length > n ? `, ${found.length - n} to check first` : ""}`);
   }
+  waiting = false;
   scan = now;
   drawScan();
-  if (!scan.scanning) return;
-  if (jobs.length < 200 && scan.site > 1) await reload();  // a first scan: show jobs as they come
-  watching = setTimeout(watchScan, jobs.length < 200 ? 15000 : 4000);
+  if (scan.scanning && jobs.length < 200 && scan.site > 1) await reload();  // a first scan: show jobs as they come
+  watching = setTimeout(watchScan, !scan.scanning ? 60000 : jobs.length < 200 ? 15000 : 4000);
+}
+function showNew() {  // you asked for it, so what the page was waiting for is over
+  closeAsk();
+  toList();
+  waiting = "loading";
+  drawScan();
+  watchScan();
 }
 // The jobs again, with the same one open. False: not now, someone is using the page, or the website didn't answer.
 async function reload() {

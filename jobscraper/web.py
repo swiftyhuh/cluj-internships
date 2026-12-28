@@ -250,7 +250,7 @@ def scan_state(con: sqlite3.Connection) -> dict:
     child, since = _scan
     ours = bool(child) and child.poll() is None
     site = con.execute("SELECT COUNT(*) FROM runs WHERE started >= ?", (since,)).fetchone()[0] if ours else 0
-    return {"scanning": running, "site": site, "sites": len(SOURCES), "failed": bool(child and child.poll())}
+    return {"scanning": running, "stamp": db.scan_stamp(con), "site": site, "sites": len(SOURCES), "failed": bool(child and child.poll())}
 
 
 def start_scan(_con: sqlite3.Connection, _d: dict) -> None:
