@@ -32,7 +32,7 @@ def lost(asked: str, got: str) -> bool:
     """Sent from the job's page to a general one on the same site: the job is gone."""
     a, g = urlparse(asked), urlparse(got)
     name = a.path.rstrip("/").rsplit("/", 1)[-1]
-    ids = re.findall(r"\d{2,}", a.path) or [name]
+    ids = re.findall(r"\d{2,}", a.path) or re.findall(r"\d{2,}", a.query) or [name]  # Stripe: /jobs/search?gh_jid=809 leads to /careers/listing/intern/809
     return a.hostname == g.hostname and a.path.rstrip("/") != g.path.rstrip("/") and not any(i in got for i in ids)
 
 

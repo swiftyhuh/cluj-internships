@@ -21,6 +21,8 @@ class Links(unittest.TestCase):
         self.assertTrue(links.lost("https://a.b/careers/214", "https://a.b/careers"))
         self.assertFalse(links.lost("https://a.b/job/123", "https://a.b/en/job/123-java-intern"))
         self.assertFalse(links.lost("https://a.b/job/123", "https://other.com/apply"))
+        self.assertFalse(links.lost("https://a.b/jobs/search?gh_jid=809", "https://a.b/careers/listing/intern/809"))
+        self.assertTrue(links.lost("https://a.b/jobs/search?gh_jid=809", "https://a.b/jobs"))
 
     def test_never_opens_linkedin_even_behind_a_forwarding_link(self):
         answer = mock.Mock(is_redirect=True, headers={"location": "https://www.linkedin.com/jobs/view/1"})
