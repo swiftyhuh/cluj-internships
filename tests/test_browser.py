@@ -46,6 +46,7 @@ class Site(unittest.TestCase):
         self.addCleanup(self.con.close)
         context = chrome.new_context(reduced_motion="reduce")
         self.addCleanup(context.close)
+        context.set_default_timeout(5000)
         self.page = context.new_page()
         self.url = f"http://127.0.0.1:{port}/"
 
@@ -64,10 +65,14 @@ class Site(unittest.TestCase):
     def filter(self, label):
         return self.page.locator(f"#filters select[aria-label='{label}']")
 
+    def own(self, name):
+        """One of the user's own filters, under the sentence."""
+        return self.page.locator("#own button", has_text=name)
+
     def open_for_me(self):
         self.page.goto(self.url)
         self.tab("For me").click()
-        self.page.click("summary")  # show the filters
+        self.page.click("#more")  # show every filter
 
 
 class Settings(Site):
@@ -78,6 +83,8 @@ class Settings(Site):
         expect(form).to_be_visible()
 
         form.locator("input[value=on-site]").uncheck()
+        expect(form.locator("input[value=Backend]")).to_be_hidden()  # only three questions at first
+        form.locator("summary").click()
         form.locator("input[value=Backend]").check()
         form.locator("input[value=German]").check()
         form.locator("select[name=hours]").select_option("part-time")
@@ -94,6 +101,7 @@ class Settings(Site):
         expect(self.tab("For me")).to_be_visible()
         expect(form).to_be_hidden()  # it doesn't ask again
         page.click("#gear")
+        expect(form.locator("input[value=Backend]")).to_be_visible()
 
         def ticked(name):
             return form.locator(f"input[name={name}]:checked").evaluate_all("boxes => boxes.map(b => b.value)")
@@ -148,67 +156,120 @@ class Keys(Site):
         expect(selected).to_have_text("Java Intern C")
 
 
-class OwnTabs(Site):
+    def test_half_screen_enter_opens_a_job_and_escape_goes_back(self):
+        self.job("Java Intern A", "2026-12-03")
+        self.answered()
+        page = self.page
+        page.set_viewport_size({"width": 800, "height": 800})
+        page.goto(self.url)
+        self.tab("For me").click()
+        page.keyboard.press("Enter")
+        expect(page.locator("main h1")).to_be_visible()
+        expect(page.locator("main")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator("main h1")).to_be_hidden()
+        expect(page.locator("#list")).to_be_focused()
+
+
+class Rows(Site):
+    def test_a_row_says_why_it_fits_and_a_company_page_is_named_after_the_company(self):
+        now = datetime.now().isoformat(timespec="seconds")
+        for id, title, company, text in (("1", "Web Intern", "Acme", "Paid."), ("2", "Backend Intern", "Globex", "You know Java and Python."),
+                                         ("3", "Software internship page, check if it's open", "Initech", "Our internships.")):
+            db.upsert(self.con, Job("s", id, f"https://x.y/{id}", title, company, "Cluj-Napoca", "on-site", description=text), now)
+        self.answered()
+        settings.store(self.con, {"skills": ["Java", "Python"]})
+        self.page.goto(self.url)
+        self.tab("For me").click()
+        expect(self.page.locator("#list h2")).to_have_text(["Uses your skills1", "Hours not stated1", "Pages to check1"])
+        expect(self.page.locator("#list .job b")).to_have_text(["Backend Intern", "Web Intern", "Initech"])
+        expect(self.page.locator("#list .fits")).to_have_text(["Asks for Java and Python"])
+        self.page.locator("#list .job", has_text="Initech").click()
+        expect(self.page.locator("#company")).to_have_text("Internship page, check if it's open")
+
+
+class OwnFilters(Site):
     def setUp(self):
         super().setUp()
         self.job("Java Intern", mode="hybrid")
         self.job("Web Intern", mode="remote")
+        self.rows = self.page.locator("#list .job b")
 
-    def name_tab(self, button, name):
+    def name_filter(self, button, name):
         self.page.get_by_role("button", name=button).click()
         self.page.fill("#naming input[name=name]", name)
         self.page.click("#naming button:text('Save')")
-        expect(self.tab(name)).to_be_visible()
+        expect(self.own(name)).to_be_visible()
 
     def test_save_change_rename_delete_and_take_back(self):
         self.answered()
         self.open_for_me()
         self.filter("Work mode").select_option("remote")
-        self.name_tab("Save as tab", "Mine")
-        rows = self.page.locator("#list .job b")
-        expect(rows).to_have_text(["Web Intern"])
+        expect(self.page.locator("#count")).to_have_text("1 of 2 for me")
+        self.name_filter("Save these filters", "Mine")
+        expect(self.own("Mine")).to_have_attribute("aria-pressed", "true")
+        expect(self.rows).to_have_text(["Web Intern"])
 
-        self.tab("For me").click()
-        self.filter("Technology").select_option("Java")  # a filter of the fixed tabs: it must stay
-
-        self.tab("Mine").click()
         self.filter("Work mode").select_option("hybrid")
         with self.page.expect_response("**/api/settings"):
-            self.page.get_by_role("button", name="Save to this tab").click()
-        self.name_tab("Rename tab", "Office")
-        expect(self.tab("Mine")).to_have_count(0)
-        self.tab("For me").click()
-        expect(self.filter("Technology")).to_have_value("Java")
-        expect(self.filter("Work mode")).to_have_value("remote")  # as it was when the tab was saved, not the tab's new "hybrid"
+            self.page.get_by_role("button", name="Change Mine to these").click()
+        self.name_filter("Rename Mine", "Office")
+        expect(self.own("Mine")).to_have_count(0)
+        self.own("Office").click()  # off
+        expect(self.rows).to_have_count(2)
+        self.own("Office").click()  # and on again
+        expect(self.rows).to_have_text(["Java Intern"])
 
-        self.tab("Office").click()
-        self.page.get_by_role("button", name="Delete tab").click()
-        expect(self.tab("Office")).to_have_count(0)
-        expect(self.filter("Technology")).to_have_value("Java")
+        self.page.get_by_role("button", name="Delete Office").click()
+        expect(self.own("Office")).to_have_count(0)
         self.page.keyboard.press("u")
-        self.tab("Office").click()
-        expect(self.filter("Work mode")).to_have_value("hybrid")
-        expect(rows).to_have_text(["Java Intern"])
+        expect(self.own("Office")).to_be_visible()
+        self.assertEqual(settings.load(self.con)["tabs"], [{"name": "Office", "filters": {"mode": "hybrid"}}])
 
-    def test_saving_a_new_tab_leaves_the_fixed_tabs_filters(self):
+    def test_number_keys_put_own_filters_on_and_off_in_any_list(self):
+        self.answered({"name": "Remote", "filters": {"mode": "remote"}}, {"name": "Java", "filters": {"tech": "Java"}})
+        self.page.goto(self.url)
+        self.page.keyboard.press("2")
+        expect(self.rows).to_have_count(2)
+        self.page.keyboard.press("7")
+        expect(self.rows).to_have_text(["Web Intern"])
+        self.page.keyboard.press("3")  # the filter stays on in the next list
+        expect(self.page.locator("#count")).to_have_text("1 of 2 in all")
+        self.page.keyboard.press("8")
+        expect(self.page.locator("#list .empty")).to_contain_text("Nothing matches")
+        self.page.keyboard.press("7")
+        expect(self.rows).to_have_text(["Java Intern"])
+
+    def test_after_picking_with_the_mouse_the_keys_go_back_to_the_jobs(self):
         self.answered()
-        self.open_for_me()
-        self.filter("Work mode").select_option("remote")
-        self.name_tab("Save as tab", "Mine")
-        self.tab("For me").click()
-        self.assertEqual(self.filter("Work mode").input_value(), "remote")
+        self.page.goto(self.url)
+        self.page.keyboard.press("2")
+        self.filter("Hours").click()
+        self.filter("Hours").locator("option", has_text="not stated").click()
+        expect(self.filter("Hours")).to_have_value("unknown")
+        expect(self.page.locator("#list")).to_be_focused()
+        self.filter("Hours").click()
+        self.page.keyboard.press("Escape")  # looked, picked nothing
+        expect(self.page.locator("#list")).to_be_focused()
+        self.filter("Hours").click()
+        self.page.locator("#count").click()
+        expect(self.page.locator("#list")).to_be_focused()
 
-    def test_taking_back_a_deleted_tab_leaves_the_fixed_tabs_filters(self):
-        self.answered({"name": "Mine", "filters": {"mode": "remote"}})
-        self.open_for_me()
-        self.filter("Technology").select_option("Java")
-        self.tab("Mine").click()
-        self.page.get_by_role("button", name="Delete tab").click()
-        expect(self.tab("Mine")).to_have_count(0)
-        self.page.keyboard.press("u")
-        expect(self.tab("Mine")).to_be_visible()
-        self.tab("For me").click()
-        self.assertEqual(self.filter("Technology").input_value(), "Java")
+    def test_the_sentence_works_from_the_keyboard(self):
+        self.answered()
+        self.page.goto(self.url)
+        self.page.keyboard.press("2")
+        self.page.keyboard.press("f")
+        expect(self.filter("Work mode")).to_be_focused()
+        self.page.keyboard.press("Enter")
+        self.page.keyboard.press("ArrowDown")
+        self.page.keyboard.press("Enter")
+        expect(self.rows).to_have_count(1)
+        self.page.keyboard.press("ArrowRight")
+        expect(self.filter("Location")).to_be_focused()
+        self.page.keyboard.press("Escape")
+        expect(self.page.locator("#list")).to_be_focused()
+        expect(self.filter("Technology")).to_be_hidden()
 
 
 class Rough(Site):
@@ -246,17 +307,17 @@ class Rough(Site):
             other.keyboard.press("a")
         self.assertEqual(self.mine(), [("applied", "call Ana")])
 
-    def test_a_second_window_keeps_the_tab(self):
+    def test_a_second_window_keeps_the_own_filter(self):
         self.answered()
         self.open_for_me()
         other = self.second_window()
-        other.click("summary")
+        other.click("#more")
         for page, name in ((self.page, "First"), (other, "Second")):
             page.locator("#filters select[aria-label='Work mode']").select_option("remote")
-            page.get_by_role("button", name="Save as tab").click()
+            page.get_by_role("button", name="Save these filters").click()
             page.fill("#naming input[name=name]", name)
             page.click("#naming button:text('Save')")
-            expect(page.locator("header nav button", has_text=name)).to_be_visible()
+            expect(page.locator("#own button", has_text=name)).to_be_visible()
         self.assertEqual([t["name"] for t in settings.load(self.con)["tabs"]], ["First", "Second"])
 
     def test_u_after_writing_a_note_keeps_the_note_or_the_job(self):
@@ -292,7 +353,7 @@ class Rough(Site):
         rows.filter(has_text="<script>").click()
         expect(self.page.locator("main h1")).to_have_text(f"{bad} Java Intern")
         expect(self.page.locator("main a")).to_have_count(0)  # no javascript: link
-        self.tab("Old").click()
+        self.own("Old").click()
         expect(self.page.locator("#list .empty")).to_be_visible()
         self.assertEqual((self.page.evaluate("window.pwned || 0"), errors), (0, []))
 

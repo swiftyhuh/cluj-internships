@@ -9,7 +9,7 @@ CHOICES = {
     "places": ["on-site", "hybrid", "remote", "anywhere"],  # the first three are in Cluj; anywhere = remote and open to Romania
     "areas": list(TITLE_AREAS),   # none picked = all
     "langs": list(LANGS),         # besides English and Romanian
-    "skills": list(TECH),         # jobs you can take that ask for two of them get a green bookmark
+    "skills": list(TECH),         # jobs you can take that ask for two of them come first
     "hours": ["", "part-time", "full-time"],
     "unpaid": [False, True],
     "quick": [1, 2, 4, 8],        # freehire scans a day, the main one included; it needs about 2 hours to see a new job itself
@@ -69,9 +69,9 @@ def _tabs(tabs) -> list[dict]:
     for t in tabs:
         name, filters = (t.get("name"), t.get("filters")) if isinstance(t, dict) else (None, None)
         if not isinstance(name, str) or not 0 < len(name := name.strip()) <= 24:
-            raise ValueError("a tab needs a name of at most 24 letters")
+            raise ValueError("it needs a name of at most 24 letters")
         if name.lower() in taken:
-            raise ValueError(f"there is already a tab called {name}")
+            raise ValueError(f"there is already one called {name}")
         if not isinstance(filters, dict) or not filters.keys() <= FILTERS or not all(isinstance(v, str) for v in filters.values()):
             raise ValueError("bad filters")
         taken.add(name.lower())

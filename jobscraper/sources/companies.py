@@ -113,6 +113,7 @@ WATCHED = {  # source name: (company in Cluj, page)
 }
 # narrower than INTERN, which has words like "stage" that also mean something else in running text
 ABOUT_INTERNS = re.compile(r"\binterns?(?:hips?)?\b|\bstagi(?:u|i|ar)\w*|\bpractica\b|\btrainees?\b|\bstudents?\b|\bacademy\b|\bwerkstudent|\bpraktik")
+COOKIES = ", ".join(f"[{where}*='{word}' i]" for where in ("id", "class") for word in ("cookie", "consent", "gdpr", "cmplz", "cky-", "onetrust"))
 JOB_LINK = re.compile(r"job|career|position|vacanc|/o/", re.I)
 
 
@@ -158,7 +159,11 @@ def _watch(name: str, browser, have_details) -> list[Job]:
     html = browser.html(page, delay=0, wait_for="h1, h2, h3")  # one page per site: no need to wait between them
     if html is None:
         raise RuntimeError(f"couldn't open {page}")
-    text = _soup(html).get_text("\n", strip=True)
+    soup = _soup(html)
+    for box in soup.select(COOKIES):  # unless it holds the page itself
+        if not box.decomposed and box.name not in ("html", "body") and not ABOUT_INTERNS.search(norm(box.get_text(" "))):
+            box.decompose()
+    text = soup.get_text("\n", strip=True)
     # a set: pages shuffle their quotes and news; other changes on the page don't matter
     lines = sorted({norm(line) for line in text.splitlines() if ABOUT_INTERNS.search(norm(line))})
     seen = Job(name, "page", page, "Careers page", company, description=text)  # not a job: remembers we've been here

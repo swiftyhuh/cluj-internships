@@ -20,7 +20,7 @@ ANY = {"places": ["on-site", "hybrid", "remote", "anywhere"], "areas": [], "hour
 
 def RULES(html, **answers):
     """The page's rules, without the page."""
-    code = html[html.index("// The places a job counts for"):html.index("let VIEWS;")] + html[html.index("const NOT_ME ="):html.index("// Clearing the trash")]
+    code = html[html.index("// The places a job counts for"):html.index("const VIEWS =")] + html[html.index("const NOT_ME ="):html.index("// Clearing the trash")]
     return f"let settings = {json.dumps({**ANY, **answers})};" + code
 
 
@@ -237,9 +237,9 @@ class Web(unittest.TestCase):
         code += f"console.log(JSON.stringify({json.dumps(jobs)}.map(match)))"
         out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), [["React", "SQL"], [], [], [], [], []])
-        code += ";console.log(JSON.stringify([['★ Apply', ''], ['call them', ''], ['★ Apply', 'applied']].map(([notes, status]) => pick({..." + json.dumps(OPEN) + ", notes, status}))))"
+        code += ";console.log(JSON.stringify([['★ Apply', ''], ['call them', ''], ['★ Apply', 'applied'], ['★ Apply', 'saved']].map(([notes, status]) => pick({..." + json.dumps(OPEN) + ", notes, status}))))"
         out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(json.loads(out.splitlines()[1]), [True, False, False])
+        self.assertEqual(json.loads(out.splitlines()[1]), [True, False, False, True])
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_can_apply(self):

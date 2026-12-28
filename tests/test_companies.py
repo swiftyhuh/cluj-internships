@@ -45,6 +45,12 @@ class Companies(unittest.TestCase):
         self.assertEqual(look("<p>Paid Internship (3 months)</p>"), ["Software internship page, check if it's open"])
         self.assertEqual(look("<p>I started here as an intern.</p>"), [])
 
+    def test_watched_page_is_read_without_its_cookie_banner(self):
+        html = ("<body class='cookies-on'><div class='cmplz-banner'><p>We use cookies</p><b>Accept</b></div><h1>Careers</h1><p>Paid internship</p>"
+                "<div id='cookie-wrap'>More about the internship</div></body>")
+        text = companies.SOURCES["zynk"](FakeBrowser({"careers": html}), lambda key: False)[1].description
+        self.assertEqual(text, "Careers\nPaid internship\nMore about the internship")
+
     def test_watched_page_is_news_only_when_its_internship_text_changes(self):
         con = db.connect(":memory:")
         self.addCleanup(con.close)
