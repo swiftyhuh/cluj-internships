@@ -43,11 +43,11 @@ NOT_THE_PAY = rx(r"\b(?:not|never|no|concedi\w+|zile|parcare\w*)\b[^.,;:!?]*$")
 TITLE_AREAS = {
     "Backend": r"back-?end|server-side|\bapi\b|\bjava\b(?!script)|\.net\b|c#|golang|node\.?js|django|spring boot|spring framework|\bphp\b|\bruby\b|\brust\b",
     "Frontend": r"front-?end|\breact|angular|\bvue|javascript|typescript|web develop|\bweb\b|\bui developer",
-    "Full-stack": r"full-?stack",
+    "Full-stack": r"full[- ]?stack",
     "Mobile": r"mobile|android|\bios\b|flutter|kotlin|\bswift\b",
     "Data / AI": r"\bdata\b|machine learning|\bml\b|\bai\b|artificial intelligence|deep learning|\bllm|computer vision|\bnlp\b"
                  r"|analytics|business intelligence|\bbi\b|statistic",
-    "Cybersecurity": r"secur|cyber|\bsoc\b|penetration|pentest|infosec|threat|malware",
+    "Cybersecurity": r"secur|cyber|\bsoc\b|penetration|pentest|infosec|threat|malware|digital forensic|incident response",
     "Database": r"database|\bdba\b|\bsql\b|postgres|mongodb",
     "DevOps / Cloud": r"devops|cloud|\bsre\b|site reliability|infrastructure|kubernetes|\baws\b|azure|\bgcp\b|platform engineer"
                       r"|linux|network",
@@ -63,7 +63,7 @@ TITLE_AREAS = {
 DESC_AREAS = {
     "Backend": r"back-?end develop|\bjava\b(?!script)|spring boot|\.net\b|node\.?js|django|golang",
     "Frontend": r"front-?end develop|\breact\b|angular|\bvue\b|typescript",
-    "Full-stack": r"full-?stack",
+    "Full-stack": r"full[- ]?stack",
     "Mobile": r"android develop|ios develop|flutter|kotlin|mobile develop",
     "Data / AI": r"machine learning|data scien|data engineer|data analy|deep learning|artificial intelligence|computer vision",
     "Cybersecurity": r"cyber ?secur|information security|penetration test|security operations",
@@ -79,7 +79,7 @@ DESC_AREAS = {k: rx(v) for k, v in DESC_AREAS.items()}
 # Signs in a text that the work itself is CS. One loose word isn't: a fundraiser keeps a "database", a buyer does "data analysis".
 CS_SIGNS = {k: rx(v) for k, v in {
     "language": r"\bpython\b|\bjava\b(?!script)|javascript|typescript|c\+\+|c#|\.net\b|\bphp\b|golang|kotlin|\bsql\b",
-    "building": r"software develop|software engineer|web develop|app develop|(?:back|front)-?end|full-?stack|\bcoding\b|programming (?:language|skill|experience|knowledge)",
+    "building": r"software develop|software engineer|web develop|app develop|(?:back|front)-?end|full[- ]?stack|\bcoding\b|programming (?:language|skill|experience|knowledge)",
     "tools": r"\bgit(?:hub|lab)?\b|docker|kubernetes|devops|ci/cd|\blinux\b|\breact\b|angular|node\.?js|spring boot|\baws\b",
     "field": r"machine learning|deep learning|data scien|data engineer|cyber ?secur|penetration test|embedded (?:software|systems)|firmware|fpga|test automation|software testing",
     "studies": r"computer science|informatica|software engineering degree",
