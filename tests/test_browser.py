@@ -84,6 +84,7 @@ class Settings(Site):
         expect(form).to_be_visible()
 
         form.locator("input[value=on-site]").uncheck()
+        expect(form).to_contain_text("Everything stays on your computer.")
         expect(form.locator("input[value=Backend]")).to_be_hidden()  # only three questions at first
         form.locator("summary").click()
         form.locator("input[value=Backend]").check()

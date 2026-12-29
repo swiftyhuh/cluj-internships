@@ -639,6 +639,7 @@ function openSetup() {
   (auto.onchange = () => at.disabled = quick.disabled = !auto.checked)();
   const problem = el("p", {className: "alert", role: "alert", hidden: true});
   const form = el("form", {},
+    settings.asked ? "" : el("p", {}, "This app finds CS internships in Cluj and remote, and tracks your applications.", el("br"), "Everything stays on your computer."),
     el("h1", {}, settings.asked ? "Settings" : "What are you looking for?"),
     el("p", {className: "soft", textContent: settings.asked ? "What the lists show, and when to scan." : "Three questions; you can change the answers at any time. Jobs they remove stay in Left out, with the reason."}),
     boxes("places", "Where", "", undefined, v => PLACES[v]),
