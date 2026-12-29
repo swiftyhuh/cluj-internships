@@ -151,6 +151,26 @@ class Motion(Site):
         expect(page.locator("#toast")).to_be_visible()
         self.assertEqual(page.evaluate(moves), 0)
 
+    def test_lists_are_drawn_once_before_they_slide_in(self):
+        """Without it the browser draws all the text again in every frame: 330 ms of work for four slides instead of 19."""
+        self.job("Java Intern")
+        self.answered()
+        page = chrome.new_page(reduced_motion="no-preference")
+        self.addCleanup(page.close)
+        self.open(page=page)
+        ready = "() => [$('#list'), $('main')].map(box => box.style.willChange)"
+        page.evaluate("() => go(2)")
+        page.wait_for_timeout(200)
+        page.evaluate("() => go(1)")  # the next one starts before the first is over
+        page.wait_for_timeout(200)
+        self.assertEqual(page.evaluate(ready), ["transform, filter, opacity"] * 2)
+        page.wait_for_function("() => !$('#list').getAnimations().length")
+        page.wait_for_timeout(50)
+        self.assertEqual(page.evaluate(ready), ["", ""])  # kept on, it would only take memory
+        page.evaluate("() => { go(2); openSetup(); }")  # cut short
+        page.wait_for_timeout(50)
+        self.assertEqual(page.evaluate(ready), ["", ""])
+
 
 class Keys(Site):
     def test_arrows_move_s_saves_a_applies_d_deletes_u_takes_back(self):
