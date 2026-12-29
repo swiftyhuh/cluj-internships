@@ -273,7 +273,9 @@ function nameTab(title, name, tabs) {
 }
 
 const TIMES = {1: "only in the main scan", 2: "2 times a day", 4: "4 times a day", 8: "8 times a day"};
-function openSetup() {
+async function openSetup() {
+  if (!choices.places) await entered;  // they come with the jobs
+  if (!choices.places) return;
   closeAsk();
   for (const box of [$("#list"), $("main")]) for (const move of box.getAnimations()) move.cancel();  // hidden, it would stop here and go on afterwards
   const boxes = (name, legend, hint, all = choices[name], label = v => v) => el("fieldset", {}, el("legend", {}, legend, el("span", {className: "soft", textContent: hint})),
@@ -550,7 +552,7 @@ function enter() {
   history.replaceState(null, "", `#${i + 1}`);  // not one more step for Back
   go(i, true);
 }
-load().then(() => { enter(); if (!settings.asked) openSetup(); watchScan(); })
+const entered = load().then(() => { enter(); if (!settings.asked) openSetup(); watchScan(); })
       .catch(() => $("#list").replaceChildren(el("p", {className: "empty", textContent: "Couldn't load your internships. Restart the site and refresh this page."})));
 </script>
 </body>

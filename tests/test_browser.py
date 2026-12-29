@@ -70,8 +70,14 @@ class Site(unittest.TestCase):
         """One of the user's own filters, under the sentence."""
         return self.page.locator("#own button", has_text=name)
 
+    def open(self, tab="", page=None, again=False):
+        """Opens the website, or loads it again, and waits for the jobs: on a slow computer they come after the page."""
+        page = page or self.page
+        page.reload() if again else page.goto(self.url + tab)
+        expect(page.locator("#scan")).to_be_attached()  # "Last scan", drawn with the jobs
+
     def open_for_me(self):
-        self.page.goto(self.url)
+        self.open()
         self.tab("For me").click()
         self.page.click("#more")  # show every filter
 
@@ -79,7 +85,7 @@ class Site(unittest.TestCase):
 class Settings(Site):
     def test_first_visit_asks_and_every_answer_survives_a_reload(self):
         page = self.page
-        page.goto(self.url)
+        self.open()
         form = page.locator("#setup")
         expect(form).to_be_visible()
 
@@ -100,7 +106,7 @@ class Settings(Site):
         form.get_by_role("button", name="Save").click()
         expect(page.locator("#toast")).to_contain_text("Settings saved")
 
-        page.reload()
+        self.open(again=True)
         expect(self.tab("For me")).to_be_visible()
         expect(form).to_be_hidden()  # it doesn't ask again
         page.click("#gear")
@@ -118,6 +124,16 @@ class Settings(Site):
         expect(form.locator("input[name=scan_at]")).to_have_value("07:30")
         expect(form.locator("select[name=quick]")).to_have_value("4")
 
+    def test_settings_pressed_before_the_jobs_are_here_open_with_them(self):
+        page, held = self.page, []
+        self.answered()
+        page.route("**/api/jobs", held.append)
+        page.goto(self.url)
+        page.click("#gear")
+        page.wait_for_timeout(100)
+        held[0].fallback()
+        expect(page.locator("#setup h1")).to_have_text("Settings")
+
 
 class Motion(Site):
     def test_animations_can_be_turned_off(self):
@@ -125,7 +141,7 @@ class Motion(Site):
         self.answered()
         page = chrome.new_page(reduced_motion="no-preference")
         self.addCleanup(page.close)
-        page.goto(self.url)
+        self.open(page=page)
         moves = "() => { go(1); go(2); return $('#list').getAnimations().length }"
         expect(page.locator(".job")).to_have_count(1)
         self.assertGreater(page.evaluate(moves), 0)
@@ -142,7 +158,7 @@ class Keys(Site):
             self.job(title, posted)
         self.answered()
         page = self.page
-        page.goto(self.url)
+        self.open()
         self.tab("For me").click()
         selected = page.locator("#list [aria-selected=true] b")
 
@@ -182,7 +198,7 @@ class Keys(Site):
         self.answered()
         page = self.page
         page.set_viewport_size({"width": 800, "height": 800})
-        page.goto(self.url)
+        self.open()
         self.tab("For me").click()
         page.keyboard.press("Enter")
         expect(page.locator("main h1")).to_be_visible()
@@ -200,7 +216,7 @@ class Rows(Site):
             db.upsert(self.con, Job("s", id, f"https://x.y/{id}", title, company, "Cluj-Napoca", "on-site", description=text), now)
         self.answered()
         settings.store(self.con, {"skills": ["Java", "Python"]})
-        self.page.goto(self.url)
+        self.open()
         self.tab("For me").click()
         self.page.keyboard.press("m")
         expect(self.page.locator("#list h2")).to_have_text(["Uses your skills1", "Hours not stated1", "Pages to check1"])
@@ -216,7 +232,7 @@ class Texts(Site):
         db.upsert(self.con, Job("s", "a&b", "https://x.y/1", "Java Intern", "Acme", "Paris", "remote", region="France", description="Pays 900 EUR per month."), now)
         self.con.commit()
         self.answered()
-        self.page.goto(self.url + "#3")
+        self.open("#3")
         expect(self.page.locator("#text")).to_have_text("Pays 900 EUR per month.")
         expect(self.page.locator("main dl")).to_contain_text("900 EUR per month")
         self.assertIsNone(self.page.evaluate("async () => (await (await fetch('/api/jobs')).json()).jobs[0].description ?? null"))
@@ -230,7 +246,7 @@ class LongList(Site):
             db.upsert(self.con, Job("s", str(n), f"https://x.y/{n}", "Java Intern", f"Acme {n:03}", "Cluj-Napoca", posted=now[:10]), now)
         self.answered()
         page, rows = self.page, self.page.locator("#list .job")
-        page.goto(self.url + "#2")
+        self.open("#2")
         expect(page.locator("#count")).to_have_text("300 for me")
         self.assertLess(rows.count(), 60)
         for _ in range(70):
@@ -258,7 +274,7 @@ class ForMe(Site):
             db.upsert(self.con, Job("s", id, f"https://x.y/{id}", title, f"Acme {id}", **{"location": "Cluj-Napoca", **kw}, posted=posted), now)
         self.answered()
         page, rows = self.page, self.page.locator("#list .job b")
-        page.goto(self.url)
+        self.open()
         expect(page.locator("#count")).to_have_text("1 for me")
         expect(rows).to_have_text(["Java Intern"])
         expect(page.locator("#rest")).to_contain_text("2 more to check first")
@@ -278,7 +294,7 @@ class Alike(Site):
             db.upsert(self.con, Job("s", id, f"https://x.y/{id}", title, company, "Cluj-Napoca", posted=f"{now[:8]}01"), now)
         self.answered()
         page, rows = self.page, self.page.locator("#list .job b")
-        page.goto(self.url + "#2")
+        self.open("#2")
         expect(page.locator("#count")).to_have_text("6 for me")
         expect(rows).to_have_count(5)  # one word in common isn't enough: Security, Security Testing
         like = page.locator("#list .like")
@@ -305,7 +321,7 @@ class ScanNow(Site):
             p.start()
             self.addCleanup(p.stop)
         self.answered()
-        self.page.goto(self.url)
+        self.open()
 
     def ended(self):
         web._scan[0].wait(10)
@@ -345,7 +361,7 @@ class ScanNow(Site):
             db.upsert(self.con, Job("s", title, "https://x.y/" + title, title, "Globex", "Cluj-Napoca", posted=posted), now)
             db.record_run(self.con, "s" + title, now, 1, True)
             page.evaluate("watchScan()")  # now, not in a minute
-        page.goto(self.url + "#2")
+        self.open("#2")
         page.wait_for_selector("#list .job")
         scan_elsewhere("Web Intern", "2020-01-01")
         expect(page.locator("#toast")).to_contain_text("Scan done: 0 new for you, 1 to check first")
@@ -363,9 +379,10 @@ class ScanNow(Site):
         self.job("Java Intern")
         self.answered()
         page = self.page
-        page.goto(self.url)
+        self.open()
         page.wait_for_selector("#list .job")
-        self.assertFalse(page.evaluate("async () => { const done = reload(); mark('applied'); return await done; }"))
+        with page.expect_response("**/api/save"):
+            self.assertFalse(page.evaluate("async () => { const done = reload(); mark('applied'); return await done; }"))
         self.assertTrue(page.evaluate("reload()"))
         expect(page.locator("#finds")).to_contain_text("Applications 1")
 
@@ -428,7 +445,7 @@ class Lists(Site):
                 db.upsert(self.con, Job("s", f"{title}{n}", f"https://x.y/{n}", title, f"{title} Company {n}", "Cluj-Napoca", "on-site", description=text), now)
         self.con.commit()
         self.answered()
-        page.goto(self.url + "#6")
+        self.open("#6")
         rows, heads = page.locator("#list .job"), page.locator("#list h2")
         unpaid = heads.get_by_role("button", name="Unpaid")
         unpaid.click()
@@ -437,7 +454,7 @@ class Lists(Site):
         expect(unpaid).to_have_attribute("aria-expanded", "false")
         expect(page.locator("main h1")).to_have_text("Marketing Intern")  # the open job was folded away: on to the next one
         expect(page.locator("#count")).to_have_text("33 left out")
-        page.reload()
+        self.open(again=True)
         expect(rows).to_have_count(3)  # still folded on the next visit
         heads.get_by_role("button", name="Doesn't").click()  # everything folded
         expect(rows).to_have_count(0)
@@ -467,7 +484,7 @@ class Lists(Site):
         self.con.commit()
         self.answered()
         page, title = self.page, self.page.locator("#list .job b")
-        page.goto(self.url + "#4")
+        self.open("#4")
         expect(title).to_have_class("can star")
         title.dblclick()
         page.keyboard.press("End")
@@ -480,9 +497,12 @@ class Lists(Site):
         self.job("Java Intern", mode="remote")
         self.answered({"name": "Remote", "filters": {"mode": "remote"}})
         page = self.page
-        page.goto(self.url)
+        self.open()
         self.page.wait_for_selector("#list .job")
-        for key in "2s27":  # one saved before, and a filter on where you look for jobs
+        page.keyboard.press("2")
+        with page.expect_response("**/api/save"):
+            page.keyboard.press("s")
+        for key in "27":  # one saved before, and a filter on where you look for jobs
             page.keyboard.press(key)
         page.keyboard.press("4")
         page.click("#add")
@@ -495,7 +515,7 @@ class Lists(Site):
     def test_after_a_pressed_button_the_keys_stay_on_the_list(self):
         self.job("Java Intern")
         self.answered()
-        self.page.goto(self.url)
+        self.open()
         self.page.wait_for_selector("#list .job")
         self.page.keyboard.press("2")
         for button in (self.page.get_by_role("button", name="Save", exact=True), self.page.get_by_role("button", name="Undo", exact=True)):
@@ -507,7 +527,7 @@ class Lists(Site):
             self.job(f"Java Intern {n}", f"2026-12-0{9 - n}")
         self.answered()
         page, count = self.page, self.page.locator("#count")
-        page.goto(self.url)
+        self.open()
         self.page.wait_for_selector("#list .job")
         for key in "2dds":
             page.keyboard.press(key)
@@ -521,7 +541,7 @@ class Lists(Site):
     def test_nothing_is_new_on_the_first_visit(self):
         self.job("Java Intern")
         self.answered()
-        self.page.goto(self.url)
+        self.open()
         expect(self.page.locator("#count")).to_have_text("1 for me")  # it opens For me
         self.page.keyboard.press("1")
         expect(self.page.locator("#list .empty")).to_contain_text("first visit")
@@ -530,7 +550,7 @@ class Lists(Site):
         for n, title in enumerate(("Java Intern", "Web Intern", "Data Intern", "QA Intern")):
             self.job(title, f"2026-12-0{9 - n}")
         self.answered()
-        self.page.goto(self.url)
+        self.open()
         self.page.wait_for_selector("#list .job")
         for key in ("2", "ArrowDown", "ArrowDown", "4", "2"):
             self.page.keyboard.press(key)
@@ -589,7 +609,7 @@ class OwnFilters(Site):
 
     def test_number_keys_put_own_filters_on_and_off_in_any_list(self):
         self.answered({"name": "Remote", "filters": {"mode": "remote"}}, {"name": "Java", "filters": {"tech": "Java"}})
-        self.page.goto(self.url)
+        self.open()
         self.page.wait_for_selector("#list .job")
         self.page.keyboard.press("2")
         expect(self.rows).to_have_count(2)
@@ -604,7 +624,7 @@ class OwnFilters(Site):
 
     def test_after_picking_with_the_mouse_the_keys_go_back_to_the_jobs(self):
         self.answered()
-        self.page.goto(self.url)
+        self.open()
         self.page.wait_for_selector("#list .job")
         self.page.keyboard.press("2")
         self.filter("Hours").click()
@@ -620,7 +640,7 @@ class OwnFilters(Site):
 
     def test_the_sentence_works_from_the_keyboard(self):
         self.answered()
-        self.page.goto(self.url)
+        self.open()
         self.page.wait_for_selector("#list .job")
         self.page.keyboard.press("2")
         self.page.keyboard.press("f")
@@ -643,7 +663,7 @@ class Rough(Site):
 
     def second_window(self):
         other = self.page.context.new_page()
-        other.goto(self.url)
+        self.open(page=other)
         other.locator("header nav button", has_text="For me").click()
         return other
 
@@ -659,6 +679,14 @@ class Rough(Site):
         with self.page.expect_response("**/api/save"):
             notes.press("Escape")
 
+    def expect_mine(self, *rows):
+        """What is saved in the end: the page doesn't wait for the answer."""
+        for _ in range(60):
+            if self.mine() == [*rows]:
+                break
+            self.page.wait_for_timeout(50)
+        self.assertEqual(self.mine(), [*rows])
+
     def mine(self):
         return [(r["status"], r["notes"]) for r in db.tracked_rows(self.con)]
 
@@ -669,7 +697,7 @@ class Rough(Site):
         self.write_note("call Ana")
         with other.expect_response("**/api/save"):
             other.keyboard.press("a")
-        self.assertEqual(self.mine(), [("applied", "call Ana")])
+        self.expect_mine(("applied", "call Ana"))
 
     def test_a_second_window_keeps_the_own_filter(self):
         self.answered()
@@ -706,7 +734,7 @@ class Rough(Site):
         expect(page.locator("#toast")).to_contain_text("Not saved: the disk is full")
         expect(page.get_by_label("Applied on")).to_have_value("")
         expect(page.get_by_label("Notes")).to_have_value("call Ana")
-        self.assertEqual(self.mine(), [("saved", "call Ana")])
+        self.expect_mine(("saved", "call Ana"))
 
     def test_a_note_that_is_not_saved_stays_in_its_box(self):
         page = self.page
@@ -722,7 +750,7 @@ class Rough(Site):
     def test_applying_again_later_starts_from_a_new_date(self):
         self.answered()
         db.track(self.con, "s:Java Intern", "applied", "", "2026-12-01", None, "2026-12-03")
-        self.page.goto(self.url)
+        self.open()
         self.tab("Applications").click()
         with self.page.expect_response("**/api/save"):
             self.page.get_by_label("Status").select_option("")
@@ -736,9 +764,9 @@ class Rough(Site):
         self.open_for_me()
         self.save_job()
         self.page.get_by_label("Notes").fill("call Ana")
-        self.page.reload()
+        self.open(again=True)
         expect(self.tab("For me")).to_be_visible()
-        self.assertEqual(self.mine(), [("saved", "call Ana")])
+        self.expect_mine(("saved", "call Ana"))
 
     def test_html_from_a_site_is_only_text_and_an_empty_tab_opens(self):
         bad = '<img src=x onerror="window.pwned=1">'
