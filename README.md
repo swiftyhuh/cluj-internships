@@ -20,7 +20,7 @@ You need Linux, [uv](https://docs.astral.sh/uv/) and Google Chrome (`google-chro
     uv run python -m jobscraper             # scan every site; the first time takes the longest
     uv run python -m jobscraper web         # open the website
     uv run python -m jobscraper --hours 24  # only what is new in the last 24 hours
-    uv run python -m jobscraper login       # sign in to job sites by hand (juniors.ro shows only 6 jobs without it)
+    uv run python -m jobscraper login       # sign in to juniors.ro by hand (it shows only 6 jobs without that)
     uv run python -m jobscraper --help      # the rest
 
 `./internships` also opens the website, and `./internships --scan` scans at the same time. To run it from any folder:

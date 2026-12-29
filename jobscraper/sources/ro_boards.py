@@ -6,7 +6,7 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
 from ..classify import CLUJ, norm, worth_details
-from ..fetch import get_text, unread
+from ..fetch import get_text, pages, unread
 from ..model import Job, Source
 
 PAUSE = 1.5  # seconds between two pages of a site, plus up to the same again at random
@@ -43,7 +43,7 @@ def ejobs(_browser, have_details) -> list[Job]:
     jobs: dict[str, Job] = {}
     for path in ("cluj-napoca/internship", "remote/internship"):
         here = set()  # of this search only: its first page may hold only jobs another search already found
-        for page in range(1, 11):  # its robots.txt allows programs ten pages
+        for page in pages(10):  # its robots.txt allows programs ten pages
             url = f"https://www.ejobs.ro/locuri-de-munca/{path}" + (f"/pagina{page}" if page > 1 else "")
             cards = BeautifulSoup(get_text(url, delay=PAUSE) or "", "lxml").select(".job-card-wrapper")  # wraps full cards and lazy placeholders
             before = len(here)
@@ -62,8 +62,6 @@ def ejobs(_browser, have_details) -> list[Job]:
                     posted=_date(_text(c.select_one(".job-card-content-top__date")))))
             if len(here) == before:  # past the last page eJobs repeats a page instead of returning nothing
                 break
-        else:
-            unread.pages += 1  # there may be more
     for job in jobs.values():
         if worth_details(job) and not have_details(job.key):
             s = BeautifulSoup(get_text(job.url, delay=PAUSE) or "", "lxml")
@@ -85,7 +83,7 @@ def hipo(_browser, have_details) -> list[Job]:
               for kw in ("intern", "internship", "Stagii-de-practica", "trainee", "working-student", "academy")]
     for base, remote, level, city in lists:
         here = set()
-        for n in range(1, 20):
+        for n in pages(19):
             soup = BeautifulSoup(get_text(f"https://www.hipo.ro/locuri-de-munca/{base}/{n}", delay=PAUSE) or "", "lxml")
             before = len(here)
             for a in soup.select("a.job-title[href*='/locuri_de_munca/']"):
@@ -116,7 +114,7 @@ def bestjobs(browser, _have) -> list[Job]:
     for where in ("cluj", "remote"):
         for kw in ("intern", "internship", "stagiu", "trainee"):
             here = set()
-            for page in range(1, 6):
+            for page in pages(5):
                 url = (f"https://www.bestjobs.eu/ro/locuri-de-munca-in-cluj-napoca/{kw}?page={page}" if where == "cluj"
                        else f"https://www.bestjobs.eu/ro/locuri-de-munca/remote?keyword={kw}&page={page}")
                 soup = BeautifulSoup(browser.html(url) or "", "lxml")
@@ -156,7 +154,7 @@ def juniors(browser, _have) -> list[Job]:
     login_wall = False
     for code in JUNIORS_TYPES:
         here = set()
-        for page in range(1, 30):
+        for page in pages(29):
             url = f"https://juniors.ro/jobs/tip-job:{code}" + (f"?page={page}" if page > 1 else "")
             soup = BeautifulSoup(browser.html(url) or "", "lxml")
             login_wall |= "creeaza cont gratuit" in norm(soup.get_text())

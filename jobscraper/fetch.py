@@ -27,6 +27,12 @@ class Unread(threading.local):
 unread = Unread()
 
 
+def pages(most: int) -> Iterator[int]:
+    """Page numbers, for a reader that breaks off where the list ends. One that uses them all up may have missed the rest."""
+    yield from range(1, most + 1)
+    unread.pages += 1
+
+
 def side_by_side(work, items, at_once: int) -> Iterator:
     """Like map(), in threads. The pages they couldn't load count for the source that asked."""
     def one(item):
@@ -105,7 +111,8 @@ class Browser:
 
     def __exit__(self, *exc):
         if self._ctx:
-            self._ctx.close()
+            with contextlib.suppress(PlaywrightError):  # it died
+                self._ctx.close()
         self._pw.stop()
 
     def _context(self):
@@ -115,11 +122,18 @@ class Browser:
                          else self._pw.chromium.launch(**how).new_context(locale="en-US"))
         return self._ctx
 
+    def _new_page(self):
+        with contextlib.suppress(PlaywrightError):
+            return self._context().new_page()
+        self._ctx = None  # Chrome died: start it again
+        return self._context().new_page()
+
     def html(self, url: str, delay: float = 1.5, tries: int = 3, wait_for: str = "") -> str | None:
         """Load a page and return its HTML, or None after retries. wait_for: selector drawn later by the page's scripts.
         self.last_status = last HTTP status (0 = error), self.last_url = where we ended up."""
-        page = self._context().new_page()
+        page, self.last_status = None, 0
         try:
+            page = self._new_page()
             for attempt in range(tries):
                 _pause(delay)
                 self.last_status, self.last_url = 0, url
@@ -162,8 +176,14 @@ class Browser:
                     time.sleep(15 * (attempt + 1))
             unread.pages += 1
             return None
+        except PlaywrightError as e:  # Chrome can't start or died, or the page never stands still: only this page is lost
+            print(f"    ! {url}: {str(e).splitlines()[0]}")
+            self.last_status = 0
+            unread.pages += 1
+            return None
         finally:
-            page.close()
+            if page:
+                page.close()
 
 
 def login(urls: list[str]) -> None:

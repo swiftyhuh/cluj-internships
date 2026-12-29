@@ -43,7 +43,7 @@ def _save(con, read, run_started: str) -> tuple[int, bool]:
 
 def _warning(name: str, saved: int, failed: bool, low: bool = False) -> str:
     if failed or low:
-        return f"{name}: {'failed' if failed else 'looks broken'}, only {saved} postings"
+        return f"{name}: {'failed' if failed else db.LOW}, only {saved} postings"
     return f"{name}: {unread.pages} pages couldn't be read, some jobs may be missing until the next scan" if unread.pages else ""
 
 
@@ -76,13 +76,13 @@ def look_again(con, browser, name: str, run_started: str) -> str:
 
 def read_sites(con, browser, names: list[str], run_started: str, headless: bool, whole: bool) -> list[str]:
     """Read different sites at the same time, never sending two requests at once to one that limits us. Returns the warnings."""
-    warnings = []
+    warnings = {}
 
     def read(sites: Iterator[str], browser) -> None:
         own = db.connect(str(config.DB_PATH))  # a connection belongs to one thread
         try:
             for name in sites:
-                warnings.append(scan(own, browser, name, run_started))
+                warnings[name] = scan(own, browser, name, run_started)
         finally:
             own.close()
 
@@ -99,12 +99,17 @@ def read_sites(con, browser, names: list[str], run_started: str, headless: bool,
         t.start()
     again = []
     for name in by_way["logins"]:
-        warnings.append(scan(con, browser, name, run_started))
-        if SOURCES[name].more and whole and not warnings[-1]:  # not after a refusal, nor right after the first look
+        warnings[name] = scan(con, browser, name, run_started)
+        if SOURCES[name].more and whole and not warnings[name]:  # not after a refusal, nor right after the first look
             again.append(name)
     for t in threads:
         t.join()
-    return warnings + [look_again(con, browser, name, run_started) for name in again]
+    for name in names:
+        if name not in warnings:  # its thread died, or no guest browser could start
+            saved = len(db.found(con, name, run_started))
+            warnings[name] = _warning(name, saved, failed=True)
+            db.record_run(con, name, run_started, saved, False, warnings[name])
+    return [*warnings.values()] + [look_again(con, browser, name, run_started) for name in again]
 
 
 def main() -> None:

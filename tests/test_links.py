@@ -53,6 +53,17 @@ class Links(unittest.TestCase):
         db.record_link(con, "f:3", False, "2026-12-29")  # not readable this time
         self.assertEqual(db.page_pay(con), {"f:3": "Unpaid"})
 
+    def test_a_page_that_cannot_be_read_keeps_its_last_answer(self):
+        con = db.connect(":memory:")
+        self.addCleanup(con.close)
+        rows = [{"key": k, "url": k, "title": t, "company": "B", "location": "Cluj-Napoca", "mode": ""}
+                for k, t in (("s:closed", "Web Intern"), ("s:open", "Java Intern"), ("s:new", "Data Intern"), ("li:copy", "QA Intern"), ("s:copy", "QA Intern"))]
+        for key, closed in (("s:closed", True), ("s:open", False), ("li:copy", True)):
+            db.record_link(con, key, closed, "2026-12-01")  # long enough ago to be looked at again
+        with mock.patch.object(links, "closed", lambda url: (False if url == "s:copy" else None, "https://www.linkedin.com/x", "")):
+            links.check(con, mock.Mock(), rows)
+        self.assertEqual(db.closed_links(con), {"s:closed"})  # the LinkedIn one has a copy that is open again
+
     def test_copy_goes_when_freehire_says_the_company_closed_it(self):
         con = db.connect(":memory:")
         self.addCleanup(con.close)

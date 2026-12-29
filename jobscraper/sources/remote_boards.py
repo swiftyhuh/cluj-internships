@@ -4,10 +4,10 @@ import re
 from datetime import datetime, timezone
 
 from .. import config
-from ..fetch import get_json, unread
+from ..fetch import get_json, pages
 from ..model import Job, Source
 
-MAX_PAGES = 100  # so that a site that never ends can't hold up the scan; reaching it makes the scan incomplete
+MAX_PAGES = 100  # so that a site that never ends can't hold up the scan
 
 
 def _mended(s: str | None) -> str:
@@ -67,7 +67,7 @@ def jobicy(_browser, _have) -> list[Job]:
     jobs = {}
     for tag in ("intern", "internship", "trainee"):  # "intern" matches nearly every job, so it's a long list
         more = {}
-        for _ in range(MAX_PAGES):
+        for _ in pages(MAX_PAGES):
             data = get_json("https://jobicy.com/api/v2/remote-jobs", {"count": 100, "tag": tag, **more}) or {}
             for j in data.get("jobs", []):
                 jobs[j["id"]] = Job(
@@ -77,14 +77,12 @@ def jobicy(_browser, _have) -> list[Job]:
             if not data.get("hasMore") or not data.get("nextCursor"):
                 break
             more = {"cursor": data["nextCursor"]}
-        else:
-            unread.pages += 1
     return list(jobs.values())
 
 
 def arbeitnow(_browser, _have) -> list[Job]:
     jobs = {}
-    for page in range(1, MAX_PAGES + 1):  # up to 300 jobs per page, mostly Germany; only the remote ones matter to us
+    for page in pages(MAX_PAGES):  # up to 300 jobs per page, mostly Germany; only the remote ones matter to us
         data = get_json("https://www.arbeitnow.com/api/job-board-api", {"page": page}, delay=2)  # it refuses faster readers
         if not data or not data.get("data"):
             break
@@ -94,8 +92,6 @@ def arbeitnow(_browser, _have) -> list[Job]:
                     "arbeitnow", j["slug"], j["url"], j["title"], j.get("company_name", ""), j.get("location", ""),
                     "remote", _time(" ".join(j.get("job_types") or [])), posted=_day(j.get("created_at")),
                     region=j.get("location", ""), description=_plain(j.get("description")))
-    else:
-        unread.pages += 1
     return list(jobs.values())
 
 

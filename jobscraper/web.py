@@ -120,7 +120,8 @@ def build_rows(rows: list[dict], tracked: list[dict]) -> list[dict]:
                 m[f] = r[f]
         for f in ("posted", "description", "deadline", "page_pay"):
             m[f] = m[f] or r[f]
-        m["closed"] = False  # this copy is still listed
+        if r.get("left_out") != CLOSED:
+            m["closed"] = False  # this copy is still listed
     return list(merged.values())
 
 

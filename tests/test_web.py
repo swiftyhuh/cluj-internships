@@ -178,6 +178,13 @@ class Web(unittest.TestCase):
         web.save(self.con, {"key": "s:1", "status": "applied"})
         self.assertTrue(web.all_rows(self.con)[0]["closed"])
 
+    def test_an_application_stays_closed_when_its_copy_is_closed_too(self):
+        self.job("1"), self.job("2", source="t")
+        web.save(self.con, {"key": "s:1", "status": "applied"})
+        for key, closed in (("s:1", False), ("t:2", True)):  # its own page is closed; then the copy's too
+            db.record_link(self.con, key, True, self.now)
+            self.assertEqual([r["closed"] for r in web.all_rows(self.con)], [closed])
+
     def test_next_years_round_shows_although_you_deleted_this_one(self):
         self.job("1")
         web.save(self.con, {"key": "s:1", "deleted": "2026-01-10T02:00:00"})

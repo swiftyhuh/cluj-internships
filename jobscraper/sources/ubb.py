@@ -6,7 +6,7 @@ from email.utils import parsedate_to_datetime
 from bs4 import BeautifulSoup
 
 from ..classify import UBB_NOTICE, norm
-from ..fetch import get_text
+from ..fetch import get_text, pages
 from ..model import Job, Source
 from .remote_boards import _plain
 
@@ -17,17 +17,20 @@ MAX_AGE_DAYS = 120  # offers are seasonal (posted Feb-Apr for the summer); older
 def fetch(_browser, _have) -> list[Job]:
     cutoff = (datetime.now() - timedelta(days=MAX_AGE_DAYS)).strftime("%Y-%m-%d")
     jobs = []
-    # 10 posts a page: in March two pages are needed to reach MAX_AGE_DAYS
-    for it in [i for page in (FEED, FEED + "?paged=2") for i in BeautifulSoup(get_text(page) or "", "xml").select("item")]:
-        offer = "anunturi firme" in [norm(c.text) for c in it.select("category")]
-        posted = parsedate_to_datetime(it.pubDate.text).strftime("%Y-%m-%d") if it.pubDate else ""
-        if posted and posted < cutoff:
-            continue
-        # poster-only posts have their text in the summary, not the body: take both
-        text = " ".join(_plain(e.text) for e in (it.find("encoded"), it.description) if e)
-        jobs.append(Job("ubb", it.link.text.rstrip("/").rsplit("/", 1)[-1], it.link.text, it.title.text,
-                        "" if offer else UBB_NOTICE,
-                        location="Cluj-Napoca", level="internship", posted=posted, description=text))
+    for page in pages(5):  # 10 posts on each, newest first
+        items = BeautifulSoup(get_text(FEED + (f"?paged={page}" if page > 1 else "")) or "", "xml").select("item")
+        for it in items:
+            offer = "anunturi firme" in [norm(c.text) for c in it.select("category")]
+            posted = parsedate_to_datetime(it.pubDate.text).strftime("%Y-%m-%d") if it.pubDate else ""
+            if posted and posted < cutoff:
+                return jobs
+            # poster-only posts have their text in the summary, not the body: take both
+            text = " ".join(_plain(e.text) for e in (it.find("encoded"), it.description) if e)
+            jobs.append(Job("ubb", it.link.text.rstrip("/").rsplit("/", 1)[-1], it.link.text, it.title.text,
+                            "" if offer else UBB_NOTICE,
+                            location="Cluj-Napoca", level="internship", posted=posted, description=text))
+        if not items:
+            break
     return jobs
 
 

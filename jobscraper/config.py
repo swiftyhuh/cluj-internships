@@ -32,6 +32,6 @@ REMOTE_KEYWORDS = [
 ]
 
 # Opened by `python -m jobscraper login`, so you can sign in once by hand.
-LOGIN_URLS = ["https://juniors.ro/login", "https://www.ejobs.ro/", "https://www.hipo.ro/"]
+LOGIN_URLS = ["https://juniors.ro/login"]
 if BESTJOBS:
     LOGIN_URLS.append("https://www.bestjobs.eu/")

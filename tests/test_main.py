@@ -130,6 +130,26 @@ class Scan(unittest.TestCase):
                 return str(pw.mock_calls)
         self.assertFalse(any("user_agent" in options(logins) for logins in (True, False)))  # Chrome introduces itself
 
+    def test_when_chrome_dies_or_a_page_never_stands_still_only_that_page_is_lost(self):
+        def chrome(html):
+            page = mock.MagicMock(url="https://x.y")
+            page.goto.return_value.status = 200
+            page.content.side_effect = html
+            return mock.Mock(**{"new_page.return_value": page})
+        error, dead = fetch.PlaywrightError("Target closed"), chrome([])
+        with mock.patch.object(fetch, "sync_playwright") as pw, mock.patch("builtins.print"), fetch.Browser() as browser:
+            launch = pw.return_value.start.return_value.chromium.launch_persistent_context
+            launch.side_effect = [dead, chrome([error, "fine"]), error]
+            browser._context()
+            dead.new_page.side_effect = dead.close.side_effect = error  # it died
+            fetch.unread.pages = 0
+            self.assertIsNone(browser.html("https://x.y", delay=0, tries=1))  # read by a new Chrome, but the page was still moving
+            self.assertEqual((fetch.unread.pages, browser.last_status), (1, 0))
+            self.assertEqual(browser.html("https://x.y", delay=0, tries=1), "fine")
+            browser._ctx = dead
+            self.assertIsNone(browser.html("https://x.y", delay=0, tries=1))  # no new one can start
+            self.assertEqual(fetch.unread.pages, 2)
+
     def test_helpers_share_one_pace(self):  # freehire counts all our requests together
         starts, turn = [], threading.Lock()
 
@@ -148,6 +168,25 @@ class Scan(unittest.TestCase):
         fetch.unread.pages = 1
         self.assertEqual(list(fetch.side_by_side(work, [0, 1, 2, 0], 2)), [0, 10, 20, 0])
         self.assertEqual(fetch.unread.pages, 4)
+
+    def test_a_site_that_shrank_is_believed_the_second_time_but_an_empty_one_never(self):
+        con = db.connect(":memory:")
+        self.addCleanup(con.close)
+        found = []
+        with mock.patch.dict(cli.SOURCES, {"a": Source(lambda *_: [Job("a", str(i), "u", "Java Intern") for i in range(found[-1])])}), mock.patch("builtins.print"):
+            for n, broken in ((40, False), (15, True), (15, False), (0, True), (0, True), (15, False)):
+                found.append(n)
+                warning = cli.scan(con, None, "a", f"2026-12-{len(found):02}")
+                self.assertEqual("looks broken" in warning, broken, found)
+
+    def test_a_site_nobody_could_read_says_so(self):
+        def opened(logins=True, **_):
+            if not logins:
+                raise RuntimeError("no browser")  # each thread dies before its first site
+            return mock.MagicMock()
+        with mock.patch.object(cli, "Browser", side_effect=opened), mock.patch.object(threading, "excepthook"):
+            runs = self.scan_with([], fake_browser=False, a=Source(lambda *_: [], via="guest"), b=Source(lambda *_: []))
+        self.assertEqual(runs, {"a": (0, "a: failed, only 0 postings"), "b": (0, "")})
 
     def test_a_page_that_did_not_load_never_closes_jobs(self):
         con = db.connect(":memory:")

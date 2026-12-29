@@ -119,8 +119,8 @@ def check(con, browser, rows: list[dict]) -> None:
         else:
             (gone if result else still_open).add(_same(row))
         counts[result] += 1
-        db.record_link(con, row["key"], bool(result), now.isoformat(timespec="seconds"), pay_on_page(row["title"], text))
+        db.record_link(con, row["key"], result, now.isoformat(timespec="seconds"), pay_on_page(row["title"], text))
     for row in unknown:  # a LinkedIn copy can't be opened, but it's closed if the company's own page is
-        if _same(row) in gone - still_open:
-            db.record_link(con, row["key"], True, now.isoformat(timespec="seconds"))
+        if (job := _same(row)) in gone | still_open:
+            db.record_link(con, row["key"], job not in still_open, now.isoformat(timespec="seconds"))
     print(f"[links] {len(rows)} jobs opened: {counts[True]} closed, {counts[False]} open, {counts[None]} can't be checked; {len(old)} closed by the company")

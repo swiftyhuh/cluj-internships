@@ -9,7 +9,7 @@ from unittest import mock
 from jobscraper import __main__ as cli
 from jobscraper import db, fetch, web
 from jobscraper.model import Job
-from jobscraper.sources import indeed, remote_boards, ro_boards, testdevjobs
+from jobscraper.sources import indeed, remote_boards, ro_boards, testdevjobs, ubb
 
 
 class FakeBrowser:
@@ -169,6 +169,21 @@ class Testdevjobs(unittest.TestCase):
             ("QA Intern", "Acme", "London, United Kingdom", "on-site", "full-time", "2026-12-28"),
             ("Test Intern", "", "", "", "", "")])
         self.assertIn("https://testdevjobs.com/job/acme-qa-intern-1/", [j.url for j in jobs])
+
+
+class LongLists(unittest.TestCase):
+    def test_a_list_longer_than_we_read_never_closes_jobs(self):
+        """Every page brings a new job, so the reader stops before the end."""
+        item = "<rss><channel><item><title>Intern</title><link>https://x.y/{}/</link><description>d</description></item></channel></rss>"
+        for reader, card in ((ro_boards.hipo, '<div class="g-4"><a class="job-title" href="/locuri_de_munca/{}/x"><h5>Intern</h5></a></div>'),
+                             (ro_boards.bestjobs, '<div class="rounded-2xl"><a href="/loc-de-munca/{}">Intern</a></div>'),
+                             (ro_boards.juniors, '<div class="job"><div class="job_header_title"><h3>Intern</h3></div><a href="/jobs/{}/link">x</a></div>'),
+                             (testdevjobs.fetch, '<div class="job-tile-wrapper"><a href="/job/{}/"></a></div>'), (ubb.fetch, item)):
+            browser = FakeBrowser(lambda url: card.format(browser.requests))
+            fetch.unread.pages = 0
+            with mock.patch.multiple(ro_boards, get_text=browser.html), mock.patch.multiple(testdevjobs, get_text=browser.html), mock.patch.multiple(ubb, get_text=browser.html):
+                self.assertTrue(reader(browser, lambda key: True))
+            self.assertGreater(fetch.unread.pages, 0, reader)
 
 
 # ---------- Indeed ----------

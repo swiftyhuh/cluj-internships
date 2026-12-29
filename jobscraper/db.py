@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from .model import Job
 
 COLS = [f.name for f in fields(Job)]
+LOW = "looks broken"  # in the warning of a scan that found far fewer postings than usual
 KEEP_DAYS = 90  # they left the website long before, see REPORT_DAYS
 # An eJobs page repeats its menus before the text and lists other companies' jobs after it. Cut when read, so stored jobs are clean too.
 EJOBS_TEXT = re.compile(r"Descrierea jobului\s+(.+?)\s*(?:Publicat \d{1,2} \w+\.? \d{4}\b.*)?$", re.S)
@@ -116,8 +117,10 @@ def found(con: sqlite3.Connection, source: str, started: str) -> list[Job]:
 
 
 def usual_count(con: sqlite3.Connection, source: str) -> int:
-    """How many postings the last complete scan returned (before any: how many are stored)."""
-    row = con.execute("SELECT saved FROM runs WHERE source = ? AND complete ORDER BY started DESC", (source,)).fetchone()
+    """How many postings the last complete scan returned (before any: how many are stored). One that found far fewer counts
+    too, unless it found none: if the next finds as few, the site really shrank."""
+    row = con.execute("SELECT saved FROM runs WHERE source = ? AND (complete OR saved AND warning LIKE ?) ORDER BY started DESC",
+                      (source, f"%{LOW}%")).fetchone()
     return row[0] if row else con.execute("SELECT COUNT(*) FROM jobs WHERE source = ?", (source,)).fetchone()[0]
 
 
@@ -129,9 +132,10 @@ def each_open_row(con: sqlite3.Connection, oldest: str) -> Iterator[sqlite3.Row]
         " WHERE source = jobs.source AND complete ORDER BY started DESC LIMIT 1 OFFSET 1), '')", (oldest,))
 
 
-def record_link(con: sqlite3.Connection, key: str, closed: bool, now: str, pay: str = "") -> None:
-    """pay: what the page says about it, see classify.pay_on_page. A page that can't be read this time keeps what it said before."""
-    con.execute("INSERT INTO links (key, closed, checked, pay) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET closed = excluded.closed,"
+def record_link(con: sqlite3.Connection, key: str, closed: bool | None, now: str, pay: str = "") -> None:
+    """closed: None = can't tell. pay: what the page says about it, see classify.pay_on_page.
+    A page that can't be read this time keeps what it said before."""
+    con.execute("INSERT INTO links (key, closed, checked, pay) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET closed = COALESCE(excluded.closed, closed),"
                 " checked = excluded.checked, pay = COALESCE(NULLIF(excluded.pay, ''), pay)", (key, closed, now, pay))
     con.commit()
 
