@@ -33,13 +33,23 @@ class FakeBrowser:
 
 
 class Companies(unittest.TestCase):
+    def setUp(self):  # a plain request finds every page but the one that is gone
+        answer = mock.patch("requests.get", lambda url, **_: mock.Mock(status_code=404 if url.endswith("/gone") else 200))
+        answer.start()
+        self.addCleanup(answer.stop)
+
     def test_takes_job_links_and_opens_only_internships(self):
         browser = FakeBrowser({"careers": LIST, "java": "<p>Write Java.</p>", "web": "<p>Our Cluj office.</p><footer>x</footer>"})
         jobs = {j.url.rsplit("/", 1)[-1]: j for j in companies.SOURCES["datavid"].read(browser, lambda key: False)}
         self.assertEqual(sorted(jobs), ["java", "php", "web"])  # not the menu, the dead link, last year's or Facebook
-        self.assertEqual(browser.opened, ["careers", "java", "web", "gone"])  # each page once
+        self.assertEqual(browser.opened, ["careers", "java", "web"])
         self.assertEqual((jobs["java"].title, jobs["java"].company), ("Java Internship", "Datavid"))
         self.assertEqual([classify(jobs[k])["place"] for k in ("java", "web")], ["Cluj-Napoca"] * 2)
+
+    def test_a_dead_link_that_shows_chrome_a_human_check_is_no_warning(self):  # Evozon's short link to a 2024 internship
+        fetch.unread.pages = 0
+        jobs = companies.SOURCES["datavid"].read(FakeBrowser({"careers": LIST, "java": "x", "web": "x", "gone": REFUSED}), lambda key: False)
+        self.assertEqual((len(jobs), fetch.unread.pages), (3, 0))
 
     def test_a_job_page_that_refuses_us_keeps_its_job(self):
         pages = {"careers": LIST, "java": REFUSED}

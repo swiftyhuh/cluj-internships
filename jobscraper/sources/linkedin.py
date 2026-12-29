@@ -2,7 +2,7 @@
 
 Without keywords, because its search by word finds almost no internships: classify.py picks them out. LinkedIn refused the fourth
 page in a row (29 December 2026), and three hold the last week in Cluj, so that is all we ask for, once a day.
-Remote jobs aren't read: signed in, 2,600 of them in a week held 7 internships that no other site had."""
+Remote jobs aren't read: signed in, 2,600 of them held one internship that no other site had."""
 from bs4 import BeautifulSoup
 
 from ..fetch import get_text, unread

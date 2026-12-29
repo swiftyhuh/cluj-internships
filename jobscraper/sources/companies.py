@@ -13,9 +13,10 @@ from datetime import date
 from functools import partial
 from urllib.parse import urljoin
 
+import requests
 
 from ..classify import CLUJ, INTERN, norm, worth_details
-from ..fetch import get_text, unread
+from ..fetch import GONE, UA, get_text
 from ..model import Job, Source
 from .parse import mode_of, text_of, without_menus
 
@@ -126,6 +127,14 @@ def _open(browser, url: str, **how) -> str | None:
     return browser.html(url, **how) if browser else get_text(url, delay=1.5)
 
 
+def _gone(url: str) -> bool:
+    """Asked without Chrome, before it opens the page: a short link to a job that is gone can show Chrome a human check."""
+    try:
+        return requests.get(url, headers={"User-Agent": UA}, timeout=15).status_code in GONE
+    except requests.RequestException:
+        return False
+
+
 def _read(name: str, browser, have_details) -> list[Job]:
     company, city, pages = LISTS[name]
     jobs: dict[str, Job] = {}
@@ -145,11 +154,11 @@ def _read(name: str, browser, have_details) -> list[Job]:
             jobs[url] = Job(name, url, url, title, company, "Cluj-Napoca" if CLUJ.search(norm(card)) else city, mode_of(card))
     for job in list(jobs.values()):
         if worth_details(job) and not have_details(job.key):
-            missed = unread.pages
+            if _gone(job.url):  # companies leave links to closed internships on their pages
+                del jobs[job.url]
+                continue
             html = _open(browser, job.url)
             if html is None:
-                if unread.pages == missed:  # no such page: companies leave links to closed internships on theirs
-                    del jobs[job.url]
                 continue
             job.description = text_of(without_menus(html).body)
             if not job.location and CLUJ.search(norm(job.description)):

@@ -112,8 +112,9 @@ def all_rows(con: sqlite3.Connection) -> list[dict]:
     names = settings.load(con)["hidden"]
     rows = [r for r in open_rows(con) if not hidden(r["company"], names)]
     still_open = {r["key"] for r in rows if r.get("left_out") != CLOSED}
-    pays = db.page_pay(con)
+    pays, closed = db.page_pay(con), db.closed_links(con)
+    unsure = ("manual", "linkedin")  # no scan reads all of these, so only a job's own page can say that it's closed
     tracked = [{**labels, "key": r["key"], "first_seen": r["first_seen"], "description": db.job(r).description, "page_pay": pays.get(r["key"], ""),
-                **db.yours(r), "tracked": True, "closed": r["source"] != "manual" and r["key"] not in still_open}
+                **db.yours(r), "tracked": True, "closed": r["key"] in closed or r["source"] not in unsure and r["key"] not in still_open}
                for r, labels in sort_jobs(con, db.tracked_rows(con), describe, "tracked:")]
     return build_rows(rows, tracked)

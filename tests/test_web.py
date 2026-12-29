@@ -145,6 +145,16 @@ class Web(unittest.TestCase):
             with self.assertRaises(ValueError):
                 web.add(self.con, bad)
 
+    def test_a_linkedin_job_is_closed_only_when_a_page_said_so(self):
+        """No scan can tell: LinkedIn is off or only its newest jobs are read. The title alone may also leave the job out."""
+        for i, title in enumerate(("Java Intern", "Software Engineer")):
+            web.add(self.con, {"title": title, "company": "Acme", "url": f"https://www.linkedin.com/jobs/view/450310470{i}"})
+        self.con.execute("UPDATE jobs SET last_seen = '2026-01-01T10:00:00'")
+        self.con.commit()
+        self.assertEqual([r["closed"] for r in listing.all_rows(self.con)], [False, False])
+        db.record_link(self.con, "linkedin:4503104700", True, self.now)
+        self.assertEqual({r["title"]: r["closed"] for r in listing.all_rows(self.con)}, {"Java Intern": True, "Software Engineer": False})
+
     def test_adding_a_deleted_job_brings_it_back(self):
         job = {"title": "Intern", "company": "IBM", "url": "https://www.linkedin.com/jobs/view/4503104701"}
         web.add(self.con, job)
