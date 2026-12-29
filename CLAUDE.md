@@ -11,7 +11,9 @@ Finds computer science internships in Cluj-Napoca and remote, and tracks applica
 - `jobscraper/classify.py`: is it an internship, is it CS, who can apply, why it was left out. Pure functions, no network.
 - `jobscraper/db.py`: SQLite. `jobscraper/links.py`: is a job's page still open.
 - `jobscraper/listing.py`: which stored jobs are shown, why the others are left out, and one row for copies of a job.
-- `jobscraper/web.py`, `web.html` and `rules.js`: the local website, no build step. `rules.js` is what the page decides about a job.
+- `jobscraper/web.py`, `web.html`, `page.js` and `rules.js`: the local website, no build step. `rules.js` is what the page decides about a job.
+  `page.js` is the list, the open job and the keys; its first lines say what `web.html` has to give it. The web app of the same project uses both files too:
+  what is only for this app goes into `web.html`.
 
 ## Commands
 - Tests: `uv run python -m unittest discover -s tests` (about 20 seconds, no network). One file: `uv run python -m unittest tests/test_web.py`

@@ -21,7 +21,7 @@ ANY = {"places": ["on-site", "hybrid", "remote", "anywhere"], "areas": [], "hour
 
 def RULES(**answers):
     """The page's rules, without the page."""
-    return f"let settings = {json.dumps({**ANY, **answers})};" + web.SCRIPT.read_text()
+    return f"let settings = {json.dumps({**ANY, **answers})};" + web.SCRIPTS["/rules.js"].read_text()
 
 
 def node(code):
@@ -215,7 +215,7 @@ class Web(unittest.TestCase):
         self.assertEqual(rows["s:3"]["deadline"], "2027-01-05")
 
     def test_page_and_server_use_the_same_reasons(self):
-        html = web.PAGE.read_text() + web.SCRIPT.read_text()
+        html = web.PAGE.read_text() + "".join(script.read_text() for script in web.SCRIPTS.values())
         for reason in (classify.UNPAID, classify.FEE, classify.ELSEWHERE, listing.CLOSED):
             self.assertIn(json.dumps(reason), html)
 
@@ -271,7 +271,7 @@ class Web(unittest.TestCase):
             "This is not a paid internship": "Not stated",
             "25 days of paid leave": "Not stated",
         }
-        code = web.SCRIPT.read_text()
+        code = web.SCRIPTS["/rules.js"].read_text()
         code += f"console.log(JSON.stringify({json.dumps(list(cases))}.map(description => payOf({{description}}))))"
         out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
         self.assertEqual(dict(zip(cases, json.loads(out))), cases)

@@ -22,7 +22,7 @@ from .model import Job
 from .sources import SOURCES
 
 PAGE = Path(__file__).with_name("web.html")
-SCRIPT = PAGE.with_name("rules.js")
+SCRIPTS = {f"/{name}": PAGE.with_name(name) for name in ("rules.js", "page.js")}
 FONTS = {f"/fonts/{f.name}": f for f in PAGE.with_name("fonts").glob("*.woff2")}
 TEXT = "/api/text?key="
 PORT = 8766
@@ -180,8 +180,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, b"{}")
         if self.path == "/":
             return self.reply(200, PAGE.read_bytes(), "text/html")
-        if self.path == "/rules.js":
-            return self.reply(200, SCRIPT.read_bytes(), "text/javascript")
+        if self.path in SCRIPTS:
+            return self.reply(200, SCRIPTS[self.path].read_bytes(), "text/javascript")
         if self.path in FONTS:
             return self.reply(200, FONTS[self.path].read_bytes(), "font/woff2")
         key = unquote(self.path.removeprefix(TEXT)) if self.path.startswith(TEXT) else None
