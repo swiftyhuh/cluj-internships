@@ -1,8 +1,6 @@
-# Job scraper
+# Cluj internships
 
 Finds computer science internships in Cluj-Napoca and remote, and tracks applications. Each person runs it on their own computer.
-
-If `work/` exists, it holds the plans. Work on one session at a time, from its `BRIEF.md`, and read the `RESULT.md` of the sessions before it.
 
 ## Where things are
 - `jobscraper/settings.py`: the user's settings, kept in `jobs.db`. The rules built from them are in `rules.js` (`RULES`).
@@ -16,7 +14,7 @@ If `work/` exists, it holds the plans. Work on one session at a time, from its `
 - `jobscraper/web.py`, `web.html` and `rules.js`: the local website, no build step. `rules.js` is what the page decides about a job.
 
 ## Commands
-- Tests: `uv run python -m unittest discover -s tests` (about 3 seconds, no network). One file: `uv run python -m unittest tests/test_web.py`
+- Tests: `uv run python -m unittest discover -s tests` (about 20 seconds, no network). One file: `uv run python -m unittest tests/test_web.py`
 - Scan one site: `uv run python -m jobscraper jobicy`
 - Website: `uv run python -m jobscraper web` (port 8766)
 
@@ -29,4 +27,4 @@ If `work/` exists, it holds the plans. Work on one session at a time, from its `
 - Whatever is left out must be visible in "Left out" with a true reason, and what a posting doesn't state never removes it.
 - A page that failed to load must not look like the end of a list (`unread` in `fetch.py`), nor may reaching our own page limit (`pages`).
 - No personal data in the repo: no `jobs.db`, no browser profile, no names, no applications.
-- New logic gets one small test.
+- New logic gets one small test. `CONTRIBUTING.md` says how to add a site.
