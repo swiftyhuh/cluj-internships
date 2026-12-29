@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from jobscraper import __main__ as cli
-from jobscraper import classify, config, db, links, web
+from jobscraper import classify, config, db, links, listing, web
 from jobscraper.model import Job, Source
 from jobscraper.sources import remote_boards
 
@@ -29,7 +29,7 @@ class Site(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        for p in (mock.patch.object(config, "DB_PATH", self.tmp / "jobs.db"), mock.patch.object(web, "_open", (None, []))):
+        for p in (mock.patch.object(config, "DB_PATH", self.tmp / "jobs.db"), mock.patch.object(listing, "_open", (None, []))):
             p.start()
             self.addCleanup(p.stop)
         self.con = db.connect(str(config.DB_PATH))
@@ -48,7 +48,7 @@ class Site(unittest.TestCase):
         return [w for w in warnings if w]
 
     def rows(self, without=("Other",)):
-        return [r for r in web.all_rows(self.con) if r["company"] not in without]
+        return [r for r in listing.all_rows(self.con) if r["company"] not in without]
 
     def mine(self, key, **kw):
         web.save(self.con, {"key": key, "status": "applied", "applied_on": "2026-12-01", "notes": "call Ana", **kw})
@@ -142,7 +142,7 @@ cli.scan(db.connect(sys.argv[1]), None, "a", sys.argv[2])
         old.close()
         con = db.connect(str(path))
         self.addCleanup(con.close)
-        (row,) = web.all_rows(con)
+        (row,) = listing.all_rows(con)
         self.assertEqual((row["status"], row["notes"], row["applied_on"], row["closed"]), ("applied", "call Ana", "2020-01-02", True))
 
     def test_odd_data_from_a_site(self):
@@ -187,7 +187,7 @@ class Lists(Site):
 
         def source(*_):
             yield first
-            web.all_rows(self.con)  # the page is loaded while the scan runs
+            listing.all_rows(self.con)  # the page is loaded while the scan runs
             yield second
         self.scan(a=source)
         self.assertEqual(len(self.rows()), 2)

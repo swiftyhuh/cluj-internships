@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 from ..classify import UBB_NOTICE, norm
 from ..fetch import get_text, pages
 from ..model import Job, Source
-from .remote_boards import _plain
+from .parse import plain
 
 FEED = "https://www.cs.ubbcluj.ro/anunturi/anunturi-studenti/anunturi-practica/feed/"
 MAX_AGE_DAYS = 120  # offers are seasonal (posted Feb-Apr for the summer); older ones are closed
@@ -25,7 +25,7 @@ def fetch(_browser, _have) -> list[Job]:
             if posted and posted < cutoff:
                 return jobs
             # poster-only posts have their text in the summary, not the body: take both
-            text = " ".join(_plain(e.text) for e in (it.find("encoded"), it.description) if e)
+            text = " ".join(plain(e.text) for e in (it.find("encoded"), it.description) if e)
             jobs.append(Job("ubb", it.link.text.rstrip("/").rsplit("/", 1)[-1], it.link.text, it.title.text,
                             "" if offer else UBB_NOTICE,
                             location="Cluj-Napoca", level="internship", posted=posted, description=text))

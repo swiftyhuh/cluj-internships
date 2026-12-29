@@ -24,6 +24,11 @@ class Links(unittest.TestCase):
         self.assertFalse(links.lost("https://a.b/jobs/search?gh_jid=809", "https://a.b/careers/listing/intern/809"))
         self.assertTrue(links.lost("https://a.b/jobs/search?gh_jid=809", "https://a.b/jobs"))
 
+    def test_a_login_page_says_nothing_about_the_job(self):
+        for login in ("login", "en/sign-in", "users/sign_in", "account/signin", "sso/auth"):
+            self.assertFalse(links.lost("https://a.b/jobs/123", f"https://a.b/{login}"), login)
+        self.assertTrue(links.lost("https://a.b/jobs/123", "https://a.b/authors"))
+
     def test_applications_are_closed(self):
         self.assertTrue(links.says_closed("Java Intern. Applications are now closed."))
         self.assertFalse(links.says_closed("You can apply until applications are closed."))

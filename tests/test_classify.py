@@ -1,6 +1,6 @@
 import unittest
 
-from jobscraper.classify import JUNIOR, UNPAID, classify, drop_reason, hidden, pay_on_page, worth_a_look
+from jobscraper.classify import JUNIOR, UNPAID, classify, drop_reason, hidden, pay_on_page, worth_a_look, words
 from jobscraper.model import Job
 from jobscraper.sources.freehire import _region
 
@@ -120,6 +120,14 @@ class Classify(unittest.TestCase):
         self.assertIsNone(classify(job("Mechanical Engineering Intern")))
         self.assertIsNone(classify(job("IT Support Intern")))
         self.assertEqual(classify(job("Finance Data Analyst Intern"))["areas"], ["Data / AI"])
+
+    def test_companies_in_other_alphabets_can_be_hidden(self):
+        for name, company, gone in (("Яндекс", "ООО Яндекс", True), ("Яндекс LLC", "Acme LLC", False), ("Bitdefender", "BITDEFENDER SRL", True), ("Știință", "Stiinta SA", True)):
+            self.assertEqual(hidden(company, [words(name)]), gone, name)
+
+    def test_a_manager_who_is_a_trainee_gets_a_true_reason(self):
+        for title, reason in (("IT Business Manager Trainee", "isn't an internship"), ("Java Developer", "doesn't say internship"), ("Senior Java Developer", "doesn't say internship")):
+            self.assertIn(reason, drop_reason(job(title)))
 
     def test_lookalike_words(self):
         self.assertIsNone(classify(job("Communications Intern (Spring 2027)")))

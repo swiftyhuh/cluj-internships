@@ -7,7 +7,7 @@ from bs4 import BeautifulSoup
 
 from ..fetch import get_text, unread
 from ..model import Job, Source
-from .ro_boards import _text
+from .parse import text_of
 
 SEARCH = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 CLUJ = {"location": "Cluj-Napoca, Cluj, Romania", "geoId": "90010081", "sortBy": "DD"}
@@ -22,8 +22,8 @@ def fetch(_browser, _have) -> list[Job]:
         for c in cards:
             jid = c["data-entity-urn"].rsplit(":", 1)[1]
             when = c.select_one("time[datetime]")
-            jobs[jid] = Job("linkedin", jid, f"https://www.linkedin.com/jobs/view/{jid}", _text(c.select_one(".base-search-card__title")),
-                            _text(c.select_one(".base-search-card__subtitle")), _text(c.select_one(".job-search-card__location")),
+            jobs[jid] = Job("linkedin", jid, f"https://www.linkedin.com/jobs/view/{jid}", text_of(c.select_one(".base-search-card__title")),
+                            text_of(c.select_one(".base-search-card__subtitle")), text_of(c.select_one(".job-search-card__location")),
                             posted=when["datetime"] if when else "")
         if html is not None and not jobs:  # Cluj always has some: the page changed, or it wants a login
             unread.pages += 1

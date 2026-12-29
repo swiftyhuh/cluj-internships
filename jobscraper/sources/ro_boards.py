@@ -8,34 +8,9 @@ from bs4 import BeautifulSoup
 from ..classify import CLUJ, norm, worth_details
 from ..fetch import get_text, pages, unread
 from ..model import Job, Source
+from .parse import date_of, hours_of, mode_of, text_of
 
 PAUSE = 1.5  # seconds between two pages of a site, plus up to the same again at random
-RO_MONTHS = {"ian": 1, "jan": 1, "feb": 2, "mar": 3, "apr": 4, "mai": 5, "may": 5, "iun": 6, "jun": 6, "iul": 7,
-             "jul": 7, "aug": 8, "sep": 9, "oct": 10, "noi": 11, "nov": 11, "dec": 12}
-
-
-def _text(el) -> str:
-    return el.get_text(" ", strip=True) if el else ""
-
-
-def _date(s: str) -> str:
-    """'18 Dec. 2026' or '19-12-2026' -> '2026-12-18'."""
-    if m := re.search(r"(\d{1,2})-(\d{1,2})-(\d{4})", s):
-        return f"{m[3]}-{int(m[2]):02d}-{int(m[1]):02d}"
-    if (m := re.search(r"(\d{1,2})\s+([a-z]{3})\w*\.?\s+(\d{4})", norm(s))) and m[2] in RO_MONTHS:
-        return f"{m[3]}-{RO_MONTHS[m[2]]:02d}-{int(m[1]):02d}"
-    return ""
-
-
-def _mode(s: str) -> str:
-    s = norm(s)
-    return ("hybrid" if "hibrid" in s or "hybrid" in s else "remote" if "remote" in s or "de acasa" in s or "la distanta" in s
-            else "on-site" if "la birou" in s or "on-site" in s or "la sediu" in s else "")
-
-
-def _time(s: str) -> str:
-    s = norm(s)
-    return "part-time" if "part time" in s or "part-time" in s else "full-time" if "full time" in s or "full-time" in s else ""
 
 
 # ---------- eJobs: career level "internship" pages, Cluj + remote; work mode lives on the detail page ----------
@@ -54,22 +29,22 @@ def ejobs(_browser, have_details) -> list[Job]:
                 jid = link["href"].rstrip("/").rsplit("/", 1)[-1]
                 here.add(jid)
                 jobs.setdefault(jid, Job(
-                    "ejobs", jid, urljoin("https://www.ejobs.ro", link["href"]), _text(link) or _text(c.select_one("span")),
-                    _text(c.select_one("a[href^='/company/'], .job-card-wrapper__temp > strong")),
-                    next((_text(i) for i in c.select(".job-card-content-middle__info") if not i.find("a")), "")
+                    "ejobs", jid, urljoin("https://www.ejobs.ro", link["href"]), text_of(link) or text_of(c.select_one("span")),
+                    text_of(c.select_one("a[href^='/company/'], .job-card-wrapper__temp > strong")),
+                    next((text_of(i) for i in c.select(".job-card-content-middle__info") if not i.find("a")), "")
                     or ("Remote" if path.startswith("remote") else "Cluj-Napoca"),  # placeholder cards have no city
                     "remote" if path.startswith("remote") else "", level="internship",
-                    posted=_date(_text(c.select_one(".job-card-content-top__date")))))
+                    posted=date_of(text_of(c.select_one(".job-card-content-top__date")))))
             if len(here) == before:  # past the last page eJobs repeats a page instead of returning nothing
                 break
     for job in jobs.values():
         if worth_details(job) and not have_details(job.key):
             s = BeautifulSoup(get_text(job.url, delay=PAUSE) or "", "lxml")
             crit = s.find(string=re.compile("Criterii job"))
-            crit_text = _text(crit.find_parent("section") or crit.parent.parent) if crit else ""
-            job.mode = job.mode or _mode(crit_text)
-            job.time = _time(crit_text)
-            job.description = _text(s.select_one(".job-description-page"))
+            crit_text = text_of(crit.find_parent("section") or crit.parent.parent) if crit else ""
+            job.mode = job.mode or mode_of(crit_text)
+            job.time = hours_of(crit_text)
+            job.description = text_of(s.select_one(".job-description-page"))
     return list(jobs.values())
 
 
@@ -94,17 +69,17 @@ def hipo(_browser, have_details) -> list[Job]:
                 if m[1] in jobs:
                     continue
                 card = a.find_parent(class_="g-4") or a.parent
-                where = ", ".join(_text(b) for b in card.select(".badge-type")) or city  # city-filtered search
+                where = ", ".join(text_of(b) for b in card.select(".badge-type")) or city  # city-filtered search
                 jobs[m[1]] = Job(
-                    "hipo", m[1], urljoin("https://www.hipo.ro", a["href"]), (_text(a.select_one("h5")) or _text(a)).replace("\ufffd", "–"),  # Hipo breaks its own dashes
-                    _text(card.select_one("span")), where, "remote" if remote or "remote" in norm(where) else "",
-                    level=level, posted=_date(_text(card.select_one("small"))))
+                    "hipo", m[1], urljoin("https://www.hipo.ro", a["href"]), (text_of(a.select_one("h5")) or text_of(a)).replace("\ufffd", "–"),  # Hipo breaks its own dashes
+                    text_of(card.select_one("span")), where, "remote" if remote or "remote" in norm(where) else "",
+                    level=level, posted=date_of(text_of(card.select_one("small"))))
             if len(here) == before:
                 break
     for job in jobs.values():  # generic titles like "Internship 2027" need the text to tell if they're CS
         here = job.mode == "remote" or not job.location or CLUJ.search(norm(job.location))  # others are dropped anyway
         if here and worth_details(job) and not have_details(job.key):
-            job.description = _text(BeautifulSoup(get_text(job.url, delay=PAUSE) or "", "lxml").select_one("#anunt-content"))
+            job.description = text_of(BeautifulSoup(get_text(job.url, delay=PAUSE) or "", "lxml").select_one("#anunt-content"))
     return list(jobs.values())
 
 
@@ -125,12 +100,12 @@ def bestjobs(browser, _have) -> list[Job]:
                     here.add(slug)
                     if slug in jobs:
                         continue
-                    spans = [_text(s) for s in card.select("span")]
+                    spans = [text_of(s) for s in card.select("span")]
                     jobs[slug] = Job(
                         "bestjobs", slug, urljoin("https://www.bestjobs.eu", a["href"]),
-                        _text(card.select_one("h2")) or _text(a), _text(card.select_one("span.font-semibold.truncate")),
-                        _text(card.select_one("a[href*='locuri-de-munca-in-']")) or ("Remote" if where == "remote" else ""),
-                        _mode(" ".join(spans)) or ("remote" if where == "remote" else ""))
+                        text_of(card.select_one("h2")) or text_of(a), text_of(card.select_one("span.font-semibold.truncate")),
+                        text_of(card.select_one("a[href*='locuri-de-munca-in-']")) or ("Remote" if where == "remote" else ""),
+                        mode_of(" ".join(spans)) or ("remote" if where == "remote" else ""))
                 if len(here) == before:
                     break
     return list(jobs.values())
@@ -168,10 +143,10 @@ def juniors(browser, _have) -> list[Job]:
                 here.add(m[1])
                 if m[1] in jobs:
                     continue
-                where, _, ago = _text(head.select_one("strong")).partition("|")
-                company = re.search(r"Companie:\s*(.+?)\s*(?:Experien|Tip ofert|Sursa|Raporteaz|$)", _text(card))
+                where, _, ago = text_of(head.select_one("strong")).partition("|")
+                company = re.search(r"Companie:\s*(.+?)\s*(?:Experien|Tip ofert|Sursa|Raporteaz|$)", text_of(card))
                 jobs[m[1]] = Job(
-                    "juniors", m[1], link["href"], _text(head.select_one("h3")), company[1] if company else "",
+                    "juniors", m[1], link["href"], text_of(head.select_one("h3")), company[1] if company else "",
                     where.strip(), "remote" if "remote" in norm(where) else "", level="internship", posted=_ago(ago))
             if len(here) == before:
                 break

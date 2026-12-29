@@ -5,12 +5,13 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from jobscraper import classify, config, db, web
+from jobscraper import classify, config, db, listing, web
 from jobscraper.model import Job
 
 
@@ -18,10 +19,9 @@ OPEN = {"status": "", "eligible": "yes", "place": "Cluj-Napoca", "mode": "unknow
 ANY = {"places": ["on-site", "hybrid", "remote", "anywhere"], "areas": [], "hours": "", "unpaid": False, "junior": False, "skills": [], "tabs": []}
 
 
-def RULES(html, **answers):
+def RULES(**answers):
     """The page's rules, without the page."""
-    code = html[html.index("// The places a job counts for"):html.index("const VIEWS =")] + html[html.index("const NOT_ME ="):html.index("// Clearing the trash")]
-    return f"let settings = {json.dumps({**ANY, **answers})};" + code
+    return f"let settings = {json.dumps({**ANY, **answers})};" + web.SCRIPT.read_text()
 
 
 def node(code):
@@ -32,12 +32,12 @@ class Web(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        for p in (mock.patch.object(config, "DB_PATH", Path(tmp.name) / "jobs.db"), mock.patch.object(web, "_open", (None, []))):
+        for p in (mock.patch.object(config, "DB_PATH", Path(tmp.name) / "jobs.db"), mock.patch.object(listing, "_open", (None, []))):
             p.start()
             self.addCleanup(p.stop)
         self.con = db.connect(str(config.DB_PATH))
         self.addCleanup(self.con.close)
-        self.now = web.datetime.now().isoformat(timespec="seconds")
+        self.now = datetime.now().isoformat(timespec="seconds")
 
     def job(self, id, title="Java Intern", company="Acme", location="Cluj-Napoca", source="s", when=None, **kw):
         db.upsert(self.con, Job(source, id, "https://x.y/" + id, title, company, location, **kw), when or self.now)
@@ -47,28 +47,28 @@ class Web(unittest.TestCase):
         self.job("1"), self.job("2", title="Web Intern", company="B")
         db.record_link(self.con, "s:1", False, self.now, "Unpaid")
         db.record_link(self.con, "s:2", False, self.now, "$20 / hour")
-        self.assertEqual({r["title"]: (r.get("left_out"), r["page_pay"]) for r in web.all_rows(self.con)},
+        self.assertEqual({r["title"]: (r.get("left_out"), r["page_pay"]) for r in listing.all_rows(self.con)},
                          {"Java Intern": (classify.UNPAID, "Unpaid"), "Web Intern": (None, "$20 / hour")})
 
     def test_unpaid_only_when_open_to_you_and_junior_jobs_with_their_reason(self):
         remote = {"location": "Remote", "mode": "remote", "description": "This internship is unpaid."}
         self.job("1", company="A", region="US", **remote), self.job("2", company="B", region="Romania", **remote)
         self.job("3", title="Junior Java Developer", company="C"), self.job("4", title="Junior Accountant", company="D")
-        self.assertEqual({r["company"]: r["left_out"] for r in web.all_rows(self.con)}, {"B": classify.UNPAID, "C": classify.JUNIOR})
+        self.assertEqual({r["company"]: r["left_out"] for r in listing.all_rows(self.con)}, {"B": classify.UNPAID, "C": classify.JUNIOR})
 
     def test_one_company_written_in_several_ways(self):
         for i, (title, company) in enumerate((("Java Intern", "Wurl, LLC"), ("Java Intern", "Wurl"), ("Java - Intern", "WURL Inc."), ("Java Intern", "Wurlitzer"),
                                               ("C++ Intern", "Wurl"), ("C# Intern", "Wurl"), ("Java Intern", "Group SA"), ("Java Intern", "Technologies SRL"))):
             self.job(str(i), title=title, company=company, source=f"s{i}")
-        self.assertEqual(sorted(len(r["sources"]) for r in web.all_rows(self.con)), [1, 1, 1, 1, 1, 3])
+        self.assertEqual(sorted(len(r["sources"]) for r in listing.all_rows(self.con)), [1, 1, 1, 1, 1, 3])
 
     def test_only_changed_jobs_are_sorted_again(self):
         self.job("1"), self.job("2", title="Finance Intern", location="Paris"), self.job("3", title="Web Intern", description="Unpaid.")
 
-        def start(rules=web.RULES):
+        def start(rules=listing.RULES):
             """What a freshly started website shows, and how many jobs it had to sort for it."""
-            with mock.patch.object(web, "_open", (None, [])), mock.patch.object(web, "RULES", rules), mock.patch.object(web, "sort_job", wraps=web.sort_job) as sort:
-                return web.open_rows(self.con), sort.call_count
+            with mock.patch.object(listing, "_open", (None, [])), mock.patch.object(listing, "RULES", rules), mock.patch.object(listing, "sort_job", wraps=listing.sort_job) as sort:
+                return listing.open_rows(self.con), sort.call_count
         first, n = start()
         self.assertEqual((len(first), n), (2, 3))
         self.assertEqual(start(), (first, 0))
@@ -80,23 +80,23 @@ class Web(unittest.TestCase):
     def test_same_job_on_two_sites_shows_once_with_the_useful_copy(self):
         self.job("1", location="Berlin", mode="remote")
         self.job("2", source="t", time="part-time")
-        (row,) = web.all_rows(self.con)
+        (row,) = listing.all_rows(self.con)
         self.assertEqual((row["place"], row["sources"], row["time"]), ("Cluj-Napoca", ["s", "t"], "part-time"))
 
     def test_application_stays_after_the_job_closes(self):
         self.job("1", when="2020-01-01")
         self.job("2", title="Accountant", when="2020-01-01")  # not CS, but the user applied
-        self.assertEqual(web.all_rows(self.con), [])
+        self.assertEqual(listing.all_rows(self.con), [])
         for key in ("s:1", "s:2"):
             web.save(self.con, {"key": key, "status": "applied", "applied_on": "2026-12-01", "notes": "hi"})
-        rows = web.all_rows(self.con)
+        rows = listing.all_rows(self.con)
         self.assertEqual([(r["status"], r["notes"], r["closed"]) for r in rows], [("applied", "hi", True)] * 2)
 
     def test_status_covers_the_same_job_found_again_elsewhere(self):
         self.job("1")
         web.save(self.con, {"key": "s:1", "deleted": "2026-12-23T02:00:00"})
         self.job("9", source="t")
-        self.assertEqual([(r["key"], r["deleted"]) for r in web.all_rows(self.con)], [("s:1", "2026-12-23T02:00:00")])
+        self.assertEqual([(r["key"], r["deleted"]) for r in listing.all_rows(self.con)], [("s:1", "2026-12-23T02:00:00")])
 
     def test_deleting_keeps_everything_for_restoring(self):
         self.job("1")
@@ -105,7 +105,7 @@ class Web(unittest.TestCase):
         for deleted in ("2026-12-23T02:00:00", ""):
             web.save(self.con, {**mine, "deleted": deleted})
             web.save(self.con, mine)  # a save that doesn't mention it leaves it where it is
-            (row,) = web.all_rows(self.con)
+            (row,) = listing.all_rows(self.con)
             self.assertEqual((row["deleted"], row["status"], row["notes"]), (deleted, "applied", "hi"))
         with self.assertRaises(ValueError):
             web.save(self.con, {**mine, "deleted": "yesterday"})
@@ -116,7 +116,7 @@ class Web(unittest.TestCase):
         self.job("1", title="Java Intern (new)")                          # the next scan brings the site's text again
         self.job("9", source="t", title="Java Intern (new)")              # and another site lists it too
         web.save(self.con, {"key": "s:1", "status": "applied"})           # a save without edits keeps them
-        self.assertEqual([(r["key"], r["title"], r["edits"]) for r in web.all_rows(self.con)],
+        self.assertEqual([(r["key"], r["title"], r["edits"]) for r in listing.all_rows(self.con)],
                          [("s:1", "Java Intern (new)", {"title": "My title"})])
         for bad in ({"url": "x"}, {"title": 5}, ["title"]):
             with self.assertRaises(ValueError):
@@ -126,7 +126,7 @@ class Web(unittest.TestCase):
         self.job("1")
         web.save(self.con, {"key": "s:1", "status": "applied", "applied_on": "2026-12-01", "contact_on": "2026-12-11"})
         web.save(self.con, {"key": "s:1", "status": "ghosted", "applied_on": "2026-12-01"})
-        self.assertEqual([(r["status"], r["contact_on"]) for r in web.all_rows(self.con)], [("ghosted", "2026-12-11")])
+        self.assertEqual([(r["status"], r["contact_on"]) for r in listing.all_rows(self.con)], [("ghosted", "2026-12-11")])
         with self.assertRaises(ValueError):
             web.save(self.con, {"key": "s:1", "status": "applied", "contact_on": "yesterday"})
 
@@ -134,12 +134,12 @@ class Web(unittest.TestCase):
         for i in "12":
             self.job(i)
             web.save(self.con, {"key": f"s:{i}", "status": "applied"})
-        self.assertEqual(len(web.all_rows(self.con)), 2)
+        self.assertEqual(len(listing.all_rows(self.con)), 2)
 
     def test_add_by_hand(self):
         url = "https://www.linkedin.com/jobs/collections/recommended/?currentJobId=4503104701&x=1"
         web.add(self.con, {"title": "Intern", "company": "IBM", "url": url})
-        self.assertEqual([r["key"] for r in web.all_rows(self.con)], ["linkedin:4503104701"])
+        self.assertEqual([r["key"] for r in listing.all_rows(self.con)], ["linkedin:4503104701"])
         for bad in ({"title": "Intern", "company": "IBM", "url": url}, {"title": "", "company": "x"},
                     {"title": "a", "company": "b", "url": "javascript:alert(1)"}):
             with self.assertRaises(ValueError):
@@ -150,7 +150,7 @@ class Web(unittest.TestCase):
         web.add(self.con, job)
         web.save(self.con, {"key": "linkedin:4503104701", "notes": "hi", "deleted": "2026-12-23T02:00:00"})
         web.add(self.con, job)
-        self.assertEqual([(r["status"], r["notes"], r["deleted"]) for r in web.all_rows(self.con)], [("saved", "hi", "")])
+        self.assertEqual([(r["status"], r["notes"], r["deleted"]) for r in listing.all_rows(self.con)], [("saved", "hi", "")])
 
     def test_left_out_jobs_can_be_checked_but_never_hide_a_wanted_copy(self):
         self.job("1", title="Finance Intern")                                  # Cluj, called an internship: worth a look
@@ -158,7 +158,7 @@ class Web(unittest.TestCase):
         self.job("3", title="Intern Developer", company="C", location="Iasi")          # CS elsewhere in Romania
         self.job("4", title="Data Intern", company="IBM", location="Romania", mode="hybrid")
         self.job("5", title="Data Intern", company="IBM", source="t")
-        rows = {r["key"]: r for r in web.all_rows(self.con)}
+        rows = {r["key"]: r for r in listing.all_rows(self.con)}
         self.assertEqual(sorted(rows), ["s:1", "s:3", "t:5"])
         self.assertIn("CS", rows["s:1"]["left_out"])
         self.assertNotIn("left_out", rows["t:5"])
@@ -166,24 +166,24 @@ class Web(unittest.TestCase):
     def test_on_site_jobs_in_two_cities_stay_apart(self):
         for i, city in enumerate(("Bucharest", "Iasi")):
             self.job(str(i), title="Software Intern", company="Microsoft", location=city)
-        self.assertEqual(len(web.all_rows(self.con)), 2)
+        self.assertEqual(len(listing.all_rows(self.con)), 2)
 
     def test_job_whose_page_is_closed_leaves_the_lists(self):
         self.job("1")
         self.job("2", company="B", location="Berlin", mode="remote")
-        self.assertEqual(len(web.all_rows(self.con)), 2)
+        self.assertEqual(len(listing.all_rows(self.con)), 2)
         for key in ("s:1", "s:2"):
             db.record_link(self.con, key, True, self.now)
-        self.assertEqual([(r["key"], r["left_out"]) for r in web.all_rows(self.con)], [("s:1", web.CLOSED), ("s:2", web.CLOSED)])  # both can be checked
+        self.assertEqual([(r["key"], r["left_out"]) for r in listing.all_rows(self.con)], [("s:1", listing.CLOSED), ("s:2", listing.CLOSED)])  # both can be checked
         web.save(self.con, {"key": "s:1", "status": "applied"})
-        self.assertTrue(web.all_rows(self.con)[0]["closed"])
+        self.assertTrue(listing.all_rows(self.con)[0]["closed"])
 
     def test_an_application_stays_closed_when_its_copy_is_closed_too(self):
         self.job("1"), self.job("2", source="t")
         web.save(self.con, {"key": "s:1", "status": "applied"})
         for key, closed in (("s:1", False), ("t:2", True)):  # its own page is closed; then the copy's too
             db.record_link(self.con, key, True, self.now)
-            self.assertEqual([r["closed"] for r in web.all_rows(self.con)], [closed])
+            self.assertEqual([r["closed"] for r in listing.all_rows(self.con)], [closed])
 
     def test_next_years_round_shows_although_you_deleted_this_one(self):
         self.job("1")
@@ -191,22 +191,22 @@ class Web(unittest.TestCase):
         self.con.execute("UPDATE jobs SET first_seen = '2026-01-05T10:00:00'")
         self.job("2")
         self.job("3", source="t")
-        self.assertEqual([(r["key"], r.get("deleted", "")) for r in web.all_rows(self.con)], [("s:1", "2026-01-10T02:00:00"), ("s:2", "")])
+        self.assertEqual([(r["key"], r.get("deleted", "")) for r in listing.all_rows(self.con)], [("s:1", "2026-01-10T02:00:00"), ("s:2", "")])
 
     def test_missing_information_never_loses_a_job(self):
         self.job("1", location="")                                                              # neither where nor how
         self.job("2", title="Software Engineer", company="B", level="internship", description="This is unpaid.")  # only the site calls it one
         self.job("3", title="Web Intern", company="C", description="A longer text")
         self.job("4", title="Web Intern", company="C", source="t", deadline="2027-01-05")
-        rows = {r["key"]: r for r in web.all_rows(self.con)}
+        rows = {r["key"]: r for r in listing.all_rows(self.con)}
         self.assertEqual((rows["s:1"]["place"], rows["s:1"]["eligible"]), ("Not stated", "unclear"))
         self.assertNotIn("left_out", rows["s:1"])
         self.assertEqual(rows["s:2"]["left_out"], "it's unpaid")
         self.assertEqual(rows["s:3"]["deadline"], "2027-01-05")
 
     def test_page_and_server_use_the_same_reasons(self):
-        html = web.PAGE.read_text()
-        for reason in (classify.UNPAID, classify.FEE, classify.ELSEWHERE, web.CLOSED):
+        html = web.PAGE.read_text() + web.SCRIPT.read_text()
+        for reason in (classify.UNPAID, classify.FEE, classify.ELSEWHERE, listing.CLOSED):
             self.assertIn(json.dumps(reason), html)
 
     def test_added_job_says_whether_the_scan_had_it(self):
@@ -215,7 +215,7 @@ class Web(unittest.TestCase):
         self.job("2", title="Marketing Intern", company="Beta")
         self.job("3", title="Senior Developer", company="Gamma Romania")
         url = "https://www.linkedin.com/jobs/view/4503104701"
-        later = web.datetime.now() + web.timedelta(minutes=1)  # added after the scan, not in the same second
+        later = datetime.now() + timedelta(minutes=1)  # added after the scan, not in the same second
         with mock.patch.object(web, "datetime", mock.Mock(now=lambda: later)):
             for title, company, link in (("Java Intern", "ACME", ""), ("Marketing Intern", "Beta", ""), ("Intern", "Gamma", ""),
                                          ("Intern", "Delta", url), ("Web Intern", "Delta", "")):
@@ -252,7 +252,6 @@ class Web(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_pay(self):
-        html = web.PAGE.read_text()
         cases = {
             "Salary: 4000 EUR per month.": "4000 EUR per month",
             "The salary range is 134,000-164,000 RON + equity": "134,000-164,000 RON",
@@ -262,18 +261,17 @@ class Web(unittest.TestCase):
             "This is not a paid internship": "Not stated",
             "25 days of paid leave": "Not stated",
         }
-        code = html[html.index("const RANGE ="):html.index("const LENGTH =")]
+        code = web.SCRIPT.read_text()
         code += f"console.log(JSON.stringify({json.dumps(list(cases))}.map(description => payOf({{description}}))))"
         out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
         self.assertEqual(dict(zip(cases, json.loads(out))), cases)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_best_match(self):
-        html = web.PAGE.read_text()
         good = {**OPEN, "tech": ["React", "SQL", "Java"], "description": "Student or graduate"}
         jobs = [good, {**good, "tech": ["React", "Java"]}, {**good, "eligible": "unclear"}, {**good, "langs": ["German"]},
                 {**good, "status": "applied"}, {**good, "description": "Open to PhD students"}]
-        code = RULES(html)
+        code = RULES()
         code += 'settings.skills = ["Python", "React", "SQL"];'
         code += f"console.log(JSON.stringify({json.dumps(jobs)}.map(match)))"
         out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
@@ -284,7 +282,6 @@ class Web(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_can_apply(self):
-        html = web.PAGE.read_text()
         cases = {
             "": True,
             "Currently enrolled in a Bachelor's degree program": True,
@@ -299,7 +296,7 @@ class Web(unittest.TestCase):
         }
         jobs = [{**OPEN, "description": d} for d in cases]
         others = [{**jobs[0], "eligible": "unclear"}, {**jobs[0], "eligible": "restricted"}, {**jobs[0], "langs": ["German"]}, {**jobs[0], "status": "applied"}]
-        code = RULES(html)
+        code = RULES()
         code += f"console.log(JSON.stringify({json.dumps(jobs + others)}.map(canApply)))"
         out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(dict(zip(cases, out)), cases)
@@ -307,7 +304,6 @@ class Web(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_rules(self):
-        html = web.PAGE.read_text()
         cluj, remote = OPEN, {**OPEN, "place": "Anywhere", "mode": "remote"}
         unpaid, junior = ({**OPEN, "left_out": reason} for reason in (classify.UNPAID, classify.JUNIOR))
         cases = [
@@ -322,7 +318,7 @@ class Web(unittest.TestCase):
                 ({"unpaid": True}, unpaid, ""), ({"unpaid": True}, {**unpaid, "areas": []}, "CS"), ({"unpaid": True}, {**unpaid, "place": "Bucharest", "mode": "on-site"}, "not in Cluj"),
                 ({"unpaid": True}, {**cluj, "left_out": "it asks you to pay a fee"}, "fee"),
                 ({}, junior, "junior"), ({"junior": True}, junior, ""), ({"junior": True, "hours": "part-time"}, {**junior, "time": "full-time"}, "hours")]
-        out = node(RULES(html) + f"const out = {json.dumps([c[:2] for c in cases])}.map(([a, j]) => {{ settings = {{...{json.dumps(ANY)}, ...a}}; return [why(j), mine(j)]; }})")
+        out = node(RULES() + f"const out = {json.dumps([c[:2] for c in cases])}.map(([a, j]) => {{ settings = {{...{json.dumps(ANY)}, ...a}}; return [why(j), mine(j)]; }})")
         for (answers, job, reason), (why, mine) in zip(cases, out, strict=True):
             self.assertIn(reason, why, (answers, job))
             self.assertEqual((why == "", mine), (reason == "", reason == ""), (answers, job))
@@ -333,7 +329,7 @@ class Web(unittest.TestCase):
         self.job("3", company="Other", description="Unpaid. A training fee of 100 is payable by candidates.")
         db.record_link(self.con, "s:2", True, self.now)
         web.change_settings(self.con, {"hidden": ["acme"], "unpaid": True})
-        self.assertEqual({r["key"]: r["left_out"] for r in web.all_rows(self.con)}, {"s:2": web.CLOSED, "s:3": "it asks you to pay a fee"})
+        self.assertEqual({r["key"]: r["left_out"] for r in listing.all_rows(self.con)}, {"s:2": listing.CLOSED, "s:3": "it asks you to pay a fee"})
 
 
 if __name__ == "__main__":

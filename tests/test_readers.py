@@ -7,9 +7,9 @@ from datetime import date, datetime, time, timedelta, timezone
 from unittest import mock
 
 from jobscraper import __main__ as cli
-from jobscraper import db, fetch, web
+from jobscraper import db, fetch, listing
 from jobscraper.model import Job
-from jobscraper.sources import indeed, remote_boards, ro_boards, testdevjobs, ubb
+from jobscraper.sources import indeed, parse, remote_boards, ro_boards, testdevjobs, ubb
 
 
 class FakeBrowser:
@@ -142,10 +142,10 @@ class Juniors(unittest.TestCase):
         self.addCleanup(con.close)
         db.upsert(con, Job("juniors", "1", "https://juniors.ro/jobs/1/link", "Java Intern", "Beta", "Cluj-Napoca"), seen(3))
         db.record_run(con, "juniors", seen(3), 40, True)  # signed in, the last scan read 40
-        with mock.patch.object(web, "_open", (None, [])), mock.patch("builtins.print"):
+        with mock.patch.object(listing, "_open", (None, [])), mock.patch("builtins.print"):
             for day in (2, 1):
                 cli.scan(con, FakeBrowser(preview), "juniors", seen(day))
-            self.assertIn("juniors:1", [row["key"] for row in web.all_rows(con)])
+            self.assertIn("juniors:1", [row["key"] for row in listing.all_rows(con)])
 
 
 # ---------- testdevjobs ----------
@@ -202,7 +202,8 @@ def indeed_data(*posted):
     results = []
     for jk, days in posted:
         then = datetime.combine(date.today() - timedelta(days=days), time(12), timezone.utc)
-        results.append({"jobkey": jk, "pubDate": int(then.timestamp() * 1000), "formattedRelativeTime": f"acum {days} zile"})
+        results.append({"jobkey": jk, "pubDate": int(then.timestamp() * 1000), "formattedRelativeTime": f"acum {days} zile",
+                        "snippet": '<ul style="margin:0">\n <li>You will write C++ &amp; Java.</li>\n</ul>'})
     data = {"metaData": {"mosaicProviderJobCardsModel": {"results": results}}}
     return f'<script>window.mosaic.providerData["mosaic-provider-jobcards"]={json.dumps(data)};</script>'
 
@@ -220,6 +221,10 @@ class Indeed(unittest.TestCase):
     def test_reads_the_description_on_the_list_page(self):
         (job,) = self.read(indeed_card("a1", "Java Intern"))
         self.assertIn("You will write Java.", job.description)
+
+    def test_reads_the_description_before_the_cards_show_it(self):  # 44 jobs on 29 December 2026: dates, but no text
+        (job,) = self.read(indeed_card("a1", "Java Intern").replace("belowJobSnippet", "") + indeed_data(("a1", 5)))
+        self.assertEqual(job.description, "• You will write C++ & Java.")
 
     def test_reads_the_posting_date(self):
         (job,) = self.read(indeed_card("a1", "Java Intern") + indeed_data(("a1", 5)))
@@ -269,8 +274,8 @@ class Letters(unittest.TestCase):
         self.assertEqual([jobs[0].title, jobs[0].description, jobs[1].title], ["our mission hasn’t changed — café\xa0£5", "our mission hasn’t changed — café £5", "café"])
 
     def test_html_written_as_text_is_still_html(self):
-        self.assertEqual(remote_boards._plain("&lt;p&gt;You know C++ &amp;amp; Java&lt;/p&gt;&lt;li&gt;x &amp;lt; y&lt;/li&gt;"), "You know C++ & Java\n\n• x < y")
-        self.assertEqual(remote_boards._plain("<p>if a &lt; b</p>"), "if a < b")
+        self.assertEqual(parse.plain("&lt;p&gt;You know C++ &amp;amp; Java&lt;/p&gt;&lt;li&gt;x &amp;lt; y&lt;/li&gt;"), "You know C++ & Java\n\n• x < y")
+        self.assertEqual(parse.plain("<p>if a &lt; b</p>"), "if a < b")
 
 
 # ---------- The five JSON boards ----------
@@ -347,10 +352,10 @@ class RemoteBoards(unittest.TestCase):
         self.addCleanup(con.close)
         db.upsert(con, Job("arbeitnow", "12-0", "https://x.y/12-0", "Java Intern 12-0", location="Romania", mode="remote"), seen(3))
         db.record_run(con, "arbeitnow", seen(3), 100, True)  # read when it was still near the top
-        with mock.patch.object(remote_boards, "get_json", api), mock.patch.object(web, "_open", (None, [])), mock.patch("builtins.print"):
+        with mock.patch.object(remote_boards, "get_json", api), mock.patch.object(listing, "_open", (None, [])), mock.patch("builtins.print"):
             for day in (2, 1):
                 cli.scan(con, None, "arbeitnow", seen(day))
-            self.assertIn("arbeitnow:12-0", [row["key"] for row in web.all_rows(con)])
+            self.assertIn("arbeitnow:12-0", [row["key"] for row in listing.all_rows(con)])
 
 
 if __name__ == "__main__":

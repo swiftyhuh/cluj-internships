@@ -8,7 +8,7 @@ from .. import config
 from ..classify import CLUJ, EU, is_internship, norm
 from ..fetch import get_json, side_by_side, unread
 from ..model import Job, Source
-from .remote_boards import _day, _plain
+from .parse import day_of, plain
 
 API = "https://freehire.me/api/v1/jobs"
 SEARCH = "https://freehire.me/api/v1/agent/jobs/search"  # as /jobs/search, with the whole text of each job
@@ -119,8 +119,8 @@ def fetch(_browser, _have) -> Iterator[Job]:
                 level="internship" if "intern" in (e.get("seniority"), j.get("experience_level"))
                 or e.get("employment_type") == "internship" else "",
                 region=_region(j),
-                posted=_day(j.get("posted_at")), description=_plain(j.get("description")),
-                deadline=_day(j.get("application_deadline")), copies="1" if cities else str((j.get("reality") or {}).get("mass_posting_count") or ""),  # with its cities known, no need to guess
+                posted=day_of(j.get("posted_at")), description=plain(j.get("description")),
+                deadline=day_of(j.get("application_deadline")), copies="1" if cities else str((j.get("reality") or {}).get("mass_posting_count") or ""),  # with its cities known, no need to guess
             )
             if params not in by_word or is_internship(job):
                 seen.add(job.id)

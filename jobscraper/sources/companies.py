@@ -13,13 +13,11 @@ from datetime import date
 from functools import partial
 from urllib.parse import urljoin
 
-import requests
-from bs4 import BeautifulSoup
 
 from ..classify import CLUJ, INTERN, norm, worth_details
-from ..fetch import GONE, UA, get_text
+from ..fetch import get_text, unread
 from ..model import Job, Source
-from .ro_boards import _mode, _text
+from .parse import mode_of, text_of, without_menus
 
 LISTS = {  # source name: (company, city when the page doesn't say, pages)
     "evozon": ("Evozon", "Cluj-Napoca", ["https://www.evozon.com/internship-info/", "https://evozon.recruitee.com/"]),
@@ -124,22 +122,8 @@ COOKIES = ", ".join([f"[{where}*='{word}' i]" for where in ("id", "class") for w
 JOB_LINK = re.compile(r"job|career|position|vacanc|/o/", re.I)
 
 
-def _soup(html: str) -> BeautifulSoup:
-    soup = BeautifulSoup(html, "lxml")
-    for menu in soup(["nav", "header", "footer", "script", "style"]):
-        menu.decompose()
-    return soup
-
-
 def _open(browser, url: str, **how) -> str | None:
     return browser.html(url, **how) if browser else get_text(url, delay=1.5)
-
-
-def _gone(url: str) -> bool:
-    try:
-        return requests.get(url, headers={"User-Agent": UA}, timeout=15).status_code in GONE
-    except requests.RequestException:
-        return False
 
 
 def _read(name: str, browser, have_details) -> list[Job]:
@@ -149,25 +133,25 @@ def _read(name: str, browser, have_details) -> list[Job]:
         html = _open(browser, page, wait_for="a[href*='job'], a[href*='/o/'], a[href*='career']")
         if html is None:
             raise RuntimeError(f"couldn't open {page}")
-        for a in _soup(html).select("a[href]"):
+        for a in without_menus(html).select("a[href]"):
             url = urljoin(page, a["href"]).split("#")[0]
-            title = _text(a.select_one("h1, h2, h3, h4, h5, h6")) or _text(a)
+            title = text_of(a.select_one("h1, h2, h3, h4, h5, h6")) or text_of(a)
             years = re.findall(r"\b20\d\d\b", f"{title} {url}")
             if (url in pages or url in jobs or not url.startswith("http") or len(title) < 5
                     or not (JOB_LINK.search(url) or INTERN.search(norm(title)))
                     or years and int(max(years)) < date.today().year):  # last year's internship, still linked
                 continue
-            card = _text(a.find_parent(["li", "tr", "article"]) or a.parent)
-            jobs[url] = Job(name, url, url, title, company, "Cluj-Napoca" if CLUJ.search(norm(card)) else city, _mode(card))
+            card = text_of(a.find_parent(["li", "tr", "article"]) or a.parent)
+            jobs[url] = Job(name, url, url, title, company, "Cluj-Napoca" if CLUJ.search(norm(card)) else city, mode_of(card))
     for job in list(jobs.values()):
         if worth_details(job) and not have_details(job.key):
-            if _gone(job.url):  # companies leave links to closed internships on their pages
-                del jobs[job.url]
-                continue
+            missed = unread.pages
             html = _open(browser, job.url)
             if html is None:
+                if unread.pages == missed:  # no such page: companies leave links to closed internships on theirs
+                    del jobs[job.url]
                 continue
-            job.description = _text(_soup(html).body)
+            job.description = text_of(without_menus(html).body)
             if not job.location and CLUJ.search(norm(job.description)):
                 job.location = "Cluj-Napoca"
     return list(jobs.values())
@@ -178,7 +162,7 @@ def _watch(name: str, browser, have_details) -> list[Job]:
     html = _open(browser, page, delay=0, wait_for="h1, h2, h3")  # one page per site: no need to wait between them
     if html is None:
         raise RuntimeError(f"couldn't open {page}")
-    soup = _soup(html)
+    soup = without_menus(html)
     whole = len(soup.get_text())
     for box in soup.select(COOKIES):  # unless it holds the page itself
         if not box.decomposed and box.name not in ("html", "body") and len(box.get_text()) < whole / 2 and not ABOUT_INTERNS.search(norm(box.get_text(" "))):

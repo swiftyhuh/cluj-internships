@@ -10,9 +10,9 @@ import requests
 
 from . import db
 from .classify import CLUJ, norm, pay_on_page
-from .fetch import UA, get_json
-from .sources.companies import _soup
+from .fetch import GONE, UA, get_json
 from .sources.freehire import API
+from .sources.parse import without_menus
 
 # LinkedIn refuses after a few pages. The others limit us or show a human check to programs (jobgether: to Chrome run by a program, not to you).
 SKIP = re.compile(r"(?:^|\.)(?:linkedin\.com|juniors\.ro|indeed\.com|himalayas\.app|devglobaljobs\.com|startup\.jobs|ubbcluj\.ro|jobgether\.com)$")
@@ -24,16 +24,19 @@ CLOSED = re.compile(
     r"|page not found")
 
 
+LOGIN = re.compile(r"/(?:log|sign)[-_]?in\b|/auth\b", re.I)
+
+
 def says_closed(text: str) -> bool:
     return bool(CLOSED.search(norm(text)[:2500]))  # after the cookie notice; further down come other jobs
 
 
 def lost(asked: str, got: str) -> bool:
-    """Sent from the job's page to a general one on the same site: the job is gone."""
+    """Sent from the job's page to a general one on the same site: the job is gone. A login page doesn't tell."""
     a, g = urlparse(asked), urlparse(got)
     name = a.path.rstrip("/").rsplit("/", 1)[-1]
     ids = re.findall(r"\d{2,}", a.path) or re.findall(r"\d{2,}", a.query) or [name]  # Stripe: /jobs/search?gh_jid=809 leads to /careers/listing/intern/809
-    return a.hostname == g.hostname and a.path.rstrip("/") != g.path.rstrip("/") and not any(i in got for i in ids)
+    return a.hostname == g.hostname and a.path.rstrip("/") != g.path.rstrip("/") and not LOGIN.search(g.path) and not any(i in got for i in ids)
 
 
 def closed(url: str) -> tuple[bool | None, str, str]:
@@ -54,21 +57,21 @@ def closed(url: str) -> tuple[bool | None, str, str]:
             url = urljoin(url, r.headers["location"])
     except requests.RequestException:
         return None, url, ""
-    if r.status_code in (404, 410) or first and lost(first, url):
+    if r.status_code in GONE or first and lost(first, url):
         return True, url, ""
     if r.status_code != 200:
         return None, url, ""
     if "json" in r.headers.get("content-type", ""):
         return False, url, ""
-    text = _soup(r.text).get_text(" ", strip=True)
+    text = without_menus(r.text).get_text(" ", strip=True)
     return says_closed(text) or (False if text else None), url, text
 
 
 def closed_in_browser(browser, url: str) -> tuple[bool | None, str]:
     html = browser.html(url, delay=0.5, tries=1, wait_for="h1")
     if html is None:
-        return True if browser.last_status in (404, 410) else None, ""
-    text = _soup(html).get_text(" ", strip=True)
+        return True if browser.last_status in GONE else None, ""
+    text = without_menus(html).get_text(" ", strip=True)
     return says_closed(text) or lost(url, browser.last_url), text
 
 

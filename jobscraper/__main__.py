@@ -10,7 +10,7 @@ import traceback
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 
-from . import classify, config, db, links, settings, web
+from . import classify, config, db, links, listing, settings, web
 from .fetch import Browser, login, unread
 from .sources import SOURCES
 
@@ -155,14 +155,14 @@ def main() -> None:
         warnings = read_sites(con, browser, names, run_started, headless, whole=not args.targets)
         if not args.targets or args.targets == ["links"]:
             tracked = {r["key"] for r in db.tracked_rows(con) if r["status"] or r["deleted"]}
-            shown = {None, web.CLOSED} | ({classify.JUNIOR} if settings.load(con)["junior"] else set())
-            links.check(con, browser, [r for r in web.open_rows(con) if r["eligible"] != "restricted" and r["key"] not in tracked
+            shown = {None, listing.CLOSED} | ({classify.JUNIOR} if settings.load(con)["junior"] else set())
+            links.check(con, browser, [r for r in listing.open_rows(con) if r["eligible"] != "restricted" and r["key"] not in tracked
                                        and r.get("left_out") in shown])
         if not args.targets:
             with contextlib.suppress(sqlite3.OperationalError):  # the disk is full, or something else is writing: the next scan does it
                 db.tidy(con)
 
-    new = [r for r in web.open_rows(con) if r["first_seen"] >= run_started and "left_out" not in r and r["eligible"] != "restricted"]
+    new = [r for r in listing.open_rows(con) if r["first_seen"] >= run_started and "left_out" not in r and r["eligible"] != "restricted"]
     print(f"{len(new)} new internships open to people in Romania. See them: uv run python -m jobscraper web")
     for w in filter(None, warnings):
         print(f"! {w}")

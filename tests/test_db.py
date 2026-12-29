@@ -35,6 +35,11 @@ class OpenJobs(unittest.TestCase):
             db.upsert(self.con, Job("s", "a", "u", "a", description=text), "2026-12-01")
         self.assertEqual(db.job(next(db.each_open_row(self.con, ""))).description, "full text of the job")
 
+    def test_a_corrected_text_replaces_the_one_with_broken_letters(self):  # RemoteOK, stored before we mended them
+        for text in ("We don\u00e2\u0080\u0099t mind where you live, as long as you like Java.", "We don\u2019t mind where you live, as long as you like Java."):
+            db.upsert(self.con, Job("s", "a", "u", "a", description=text), "2026-12-01")
+        self.assertNotIn("\u00e2", db.job(next(db.each_open_row(self.con, ""))).description)
+
     def test_a_watched_page_read_again_replaces_its_text(self):  # shorter, now that the cookie banner is cut
         for title, text in (("Software internship page, check if it's open", "We use cookies. Internship"), ("", "Internship")):
             db.upsert(self.con, Job("s", "page", "u", title, description=text), "2026-12-01")

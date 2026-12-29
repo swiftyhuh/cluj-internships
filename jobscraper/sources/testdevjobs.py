@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 from .. import config
 from ..fetch import get_text, pages
 from ..model import Job, Source
-from .ro_boards import _mode, _text, _time
+from .parse import hours_of, mode_of, text_of
 
 
 def fetch(_browser, _have) -> list[Job]:
@@ -23,15 +23,15 @@ def fetch(_browser, _have) -> list[Job]:
                 continue
             slug = link["href"].strip("/").rsplit("/", 1)[-1]
             try:
-                posted = datetime.strptime(_text(c.select_one(".job-listing__meta")), "%B %d, %Y").strftime("%Y-%m-%d")
+                posted = datetime.strptime(text_of(c.select_one(".job-listing__meta")), "%B %d, %Y").strftime("%Y-%m-%d")
             except ValueError:
                 posted = ""
             dates.append(posted)
-            tags = [_text(t) for t in c.select("span.tag")]
+            tags = [text_of(t) for t in c.select("span.tag")]
             where = next((t.replace("📍", "").replace(" ,", ",").strip() for t in tags if "📍" in t), "")
             jobs[slug] = Job(
-                "testdevjobs", slug, "https://testdevjobs.com" + link["href"], _text(c.select_one(".jobtitle")),
-                _text(c.select_one(".comptitle")), where, _mode(" ".join(tags)), _time(" ".join(tags)), posted=posted)
+                "testdevjobs", slug, "https://testdevjobs.com" + link["href"], text_of(c.select_one(".jobtitle")),
+                text_of(c.select_one(".comptitle")), where, mode_of(" ".join(tags)), hours_of(" ".join(tags)), posted=posted)
         if not cards or (cutoff and dates and max(dates) < cutoff):  # newest first: the rest is older still
             break
     return list(jobs.values())

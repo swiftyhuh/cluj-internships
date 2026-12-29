@@ -3,7 +3,7 @@ import unittest
 from datetime import date
 from unittest import mock
 
-from jobscraper import db
+from jobscraper import db, fetch
 from jobscraper.classify import classify
 from jobscraper.sources import companies
 
@@ -17,24 +17,33 @@ LIST = f"""<nav><a href="/career/internships">Internships at Yonder</a></nav>
 <li><a href="https://facebook.com/yonder">Follow us</a></li></ul>"""
 
 
+REFUSED = object()
+
+
 class FakeBrowser:
     def __init__(self, pages):
         self.pages, self.opened = pages, []
 
     def html(self, url, **_):
         self.opened.append(url.rsplit("/", 1)[-1])
-        return self.pages.get(self.opened[-1])
+        page = self.pages.get(self.opened[-1])
+        if page == REFUSED:  # what Browser.html does then; a page that doesn't exist is no miss
+            fetch.unread.pages += 1
+        return None if page == REFUSED else page
 
 
 class Companies(unittest.TestCase):
     def test_takes_job_links_and_opens_only_internships(self):
         browser = FakeBrowser({"careers": LIST, "java": "<p>Write Java.</p>", "web": "<p>Our Cluj office.</p><footer>x</footer>"})
-        with mock.patch.object(companies, "_gone", lambda url: url.endswith("/gone")):
-            jobs = {j.url.rsplit("/", 1)[-1]: j for j in companies.SOURCES["datavid"].read(browser, lambda key: False)}
+        jobs = {j.url.rsplit("/", 1)[-1]: j for j in companies.SOURCES["datavid"].read(browser, lambda key: False)}
         self.assertEqual(sorted(jobs), ["java", "php", "web"])  # not the menu, the dead link, last year's or Facebook
-        self.assertEqual(browser.opened, ["careers", "java", "web"])
+        self.assertEqual(browser.opened, ["careers", "java", "web", "gone"])  # each page once
         self.assertEqual((jobs["java"].title, jobs["java"].company), ("Java Internship", "Datavid"))
         self.assertEqual([classify(jobs[k])["place"] for k in ("java", "web")], ["Cluj-Napoca"] * 2)
+
+    def test_a_job_page_that_refuses_us_keeps_its_job(self):
+        pages = {"careers": LIST, "java": REFUSED}
+        self.assertIn("Java Internship", [j.title for j in companies.SOURCES["datavid"].read(FakeBrowser(pages), lambda key: False)])
 
     def test_sites_that_refuse_a_hidden_chrome_are_read_without_one(self):
         with mock.patch.object(companies, "get_text", return_value=LIST) as get:

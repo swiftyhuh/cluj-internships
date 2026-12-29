@@ -10,7 +10,7 @@ from unittest import mock
 
 from playwright.sync_api import Error, expect, sync_playwright
 
-from jobscraper import config, db, schedule, settings, web
+from jobscraper import config, db, listing, schedule, settings, web
 from jobscraper.model import Job
 
 chrome = None
@@ -35,7 +35,7 @@ class Site(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         server = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)  # 0 = any free port
         port = server.server_port
-        for p in (mock.patch.object(config, "DB_PATH", Path(tmp.name) / "jobs.db"), mock.patch.object(web, "_open", (None, [])),
+        for p in (mock.patch.object(config, "DB_PATH", Path(tmp.name) / "jobs.db"), mock.patch.object(listing, "_open", (None, [])),
                   mock.patch.object(web, "PORT", port), mock.patch.object(web, "HOSTS", {f"127.0.0.1:{port}"}),
                   mock.patch.object(schedule, "UNITS", Path(tmp.name) / "systemd"), mock.patch.object(schedule, "_systemctl")):
             p.start()

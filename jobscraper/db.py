@@ -63,10 +63,11 @@ def has_description(con: sqlite3.Connection, key: str) -> bool:
 def upsert(con: sqlite3.Connection, job: Job, now: str) -> None:
     # A field the source left empty this time keeps its stored value (e.g. description fetched on an earlier run).
     updates = ", ".join(f"{c} = COALESCE(NULLIF(excluded.{c}, ''), jobs.{c})" for c in COLS)
-    # some lists only carry the start of the text: keep the longer one
+    # some lists only carry the start of the text: then keep the longer one. A little shorter is a corrected text.
     # ...except a watched company page, read again (it sends no title, see companies.py): there the newest text counts
     row = con.execute("SELECT description FROM jobs WHERE key = ?", (job.key,)).fetchone() if job.title else None
-    text = max(job.description, _unpack(row["description"]) if row else "", key=len)
+    old = _unpack(row["description"]) if row else ""
+    text = old if len(job.description) < 0.9 * len(old) else job.description
     con.execute(
         f"INSERT INTO jobs (key, {', '.join(COLS)}, first_seen, last_seen)"
         f" VALUES (?, {', '.join('?' * len(COLS))}, ?, ?)"
@@ -83,7 +84,7 @@ def record_run(con: sqlite3.Connection, source: str, started: str, saved: int, c
 
 
 def sorted_before(con: sqlite3.Connection, prefix: str) -> dict[str, tuple[str, str]]:
-    """Job key -> (mark, result) of the last time it was sorted, see web.py."""
+    """Job key -> (mark, result) of the last time it was sorted, see listing.py."""
     return {r["key"]: (r["mark"], r["result"]) for r in con.execute("SELECT * FROM sorted WHERE key >= ? AND key < ?", (prefix, prefix + "\uffff"))}
 
 

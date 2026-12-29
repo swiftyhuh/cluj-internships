@@ -14,8 +14,7 @@ from bs4 import BeautifulSoup
 from .. import config
 from ..fetch import unread
 from ..model import Job, Source
-from .remote_boards import _day
-from .ro_boards import _mode, _text
+from .parse import day_of, mode_of, plain, text_of
 
 SEARCH = "https://ro.indeed.com/jobs?"
 KEYWORDS = "(intern OR internship OR stagiu OR practica OR trainee OR student)"
@@ -23,13 +22,14 @@ MORE_KEYWORDS = "(intern OR internship)"
 MOSTLY_NEW = 8  # jobs from today or yesterday, of the 15 on a page; on 29 December 2026 there was 1
 
 
-def _dates(html: str) -> dict[str, str]:
-    """Job id -> posting date. The cards don't show it; the page carries it in a script."""
+def _details(html: str) -> dict[str, dict]:
+    """Job id -> what a script in the page says about it: the posting date, which the cards don't show, and the start of the
+    text, which they may only show later."""
     m = re.search(r'mosaic-provider-jobcards"\]\s*=\s*', html)
     if not m:
         return {}
     data, _ = json.JSONDecoder().raw_decode(html, m.end())
-    return {j["jobkey"]: _day(j["pubDate"] // 1000) for j in data["metaData"]["mosaicProviderJobCardsModel"]["results"] if j.get("pubDate")}
+    return {j["jobkey"]: j for j in data["metaData"]["mosaicProviderJobCardsModel"]["results"]}
 
 
 def _read(browser, keywords: str) -> list[Job]:
@@ -37,20 +37,20 @@ def _read(browser, keywords: str) -> list[Job]:
     html = browser.html(SEARCH + urlencode({"q": keywords, "l": "Cluj-Napoca", "sort": "date", **age}), delay=5, tries=1) or ""
     if html and "/jobs" not in browser.last_url:  # sent to its sign-in: a page, but not ours
         unread.pages += 1
-    dates, jobs = _dates(html), {}
+    details, jobs = _details(html), {}
     for c in BeautifulSoup(html, "lxml").select("[data-jk]"):
         jk = c["data-jk"]
         if jk in jobs:
             continue
         box = c.find_parent(class_="job_seen_beacon") or c.find_parent("td") or c.parent
         around = c.find_parent("li") or box  # the start of the text is beside the box
-        title = c.select_one("span[title]")
-        where = _text(box.select_one("[data-testid=text-location]"))
+        title, known = c.select_one("span[title]"), details.get(jk, {})
+        where = text_of(box.select_one("[data-testid=text-location]"))
         jobs[jk] = Job("indeed", jk, f"https://ro.indeed.com/viewjob?jk={jk}",
-                       title["title"] if title else _text(c),
-                       _text(box.select_one("[data-testid=company-name]")), where,
-                       _mode(where), posted=dates.get(jk, ""),
-                       description=_text(around.select_one("[data-testid=belowJobSnippet]")))
+                       title["title"] if title else text_of(c),
+                       text_of(box.select_one("[data-testid=company-name]")), where,
+                       mode_of(where), posted=day_of((known.get("pubDate") or 0) // 1000),
+                       description=plain(known.get("snippet")) or text_of(around.select_one("[data-testid=belowJobSnippet]")))
     return list(jobs.values())
 
 

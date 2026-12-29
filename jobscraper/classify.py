@@ -326,8 +326,8 @@ def asks_fee(job: Job) -> bool:
 
 
 def words(name: str) -> str:
-    """'Acme, Inc.' -> 'acme inc'"""
-    return " ".join(re.findall(r"\w+", norm(name)))
+    """'Acme, Inc.' -> 'acme inc'. Unlike norm(), it keeps other alphabets."""
+    return " ".join(re.findall(r"\w+", re.sub(r"[\u0300-\u036f]", "", unicodedata.normalize("NFKD", name or "")).lower()))
 
 
 LEGAL = rx(r"(?: (?:srl|sa|inc|llc|ltd|limited|gmbh|ag|bv|plc|corp|corporation|group|technologies|romania))+$")
@@ -379,7 +379,7 @@ def drop_reason(job: Job) -> str:
         return ""
     internship = is_internship(job)
     if not internship and not is_junior(job):
-        return "the title doesn't say internship"
+        return "its title names a job that isn't an internship" if INTERN.search(norm(job.title)) else "the title doesn't say internship"
     if asks_fee(job):  # before unpaid, which the user can allow
         return FEE
     if unpaid(job):
