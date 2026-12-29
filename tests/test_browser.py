@@ -3,7 +3,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -371,6 +371,55 @@ class ScanNow(Site):
 
 
 class Lists(Site):
+    def test_any_company_name_can_be_listed(self):
+        now = datetime.now().isoformat(timespec="seconds")
+        for title, company in (("Java Intern", "Constructor"), ("Web Intern", "__proto__")):
+            db.upsert(self.con, Job("s", title, f"https://x.y/{title}", title, company, "Cluj-Napoca", "on-site"), now)
+        self.con.commit()
+        self.answered()
+        self.open_for_me()
+        expect(self.page.locator("#list .job b")).to_have_count(2)
+
+    def test_a_filter_without_jobs_reads_like_the_others(self):
+        self.job("Java Intern")
+        self.answered({"name": "Remote", "filters": {"mode": "remote"}})
+        self.open_for_me()
+        self.own("Remote").click()
+        self.assertEqual(self.page.evaluate("document.querySelector('#say select.on').selectedOptions[0].textContent"), "remote")
+
+    def test_back_closes_the_open_job_in_half_a_window_then_goes_to_the_list_before(self):
+        page = self.page
+        self.job("Java Intern")
+        self.answered()
+        page.set_viewport_size({"width": 800, "height": 800})
+        self.open_for_me()
+        self.tab("Everything").click()
+        for close in (page.go_back, lambda: page.keyboard.press("Escape")):
+            page.locator("#list .job").first.click()
+            expect(page.locator("main h1")).to_be_visible()
+            close()
+            expect(page.locator("main h1")).to_be_hidden()
+            expect(page.locator("#finds [aria-current]")).to_contain_text("Everything")
+        page.go_back()
+        expect(page.locator("#finds [aria-current]")).to_contain_text("For me")
+        page.go_forward()
+        expect(page.locator("#finds [aria-current]")).to_contain_text("Everything")
+
+    def test_back_from_a_posting_the_next_day_a_new_visit_begins(self):
+        page = self.page
+        page.context.route("https://x.y/**", lambda r: r.fulfill(body="the posting"))
+        page.clock.install()
+        self.job("Java Intern")
+        self.answered()
+        self.open_for_me()
+        page.keyboard.press("o")
+        db.upsert(self.con, Job("s", "Web Intern", "https://x.y/2", "Web Intern", "Hooli", "Cluj-Napoca", "on-site"), f"{datetime.now() + timedelta(hours=1):%Y-%m-%dT%H:%M:%S}")
+        self.con.commit()
+        page.clock.fast_forward("20:00:00")
+        page.evaluate("dispatchEvent(new Event('focus'))")
+        expect(page.locator("#ask")).to_contain_text("Did you apply to Acme?")
+        expect(self.tab("New")).to_contain_text("1")
+
     def test_a_star_is_not_part_of_the_title(self):
         self.job("Java Intern")
         db.track(self.con, "s:Java Intern", "saved", "★ apply", "")
@@ -601,6 +650,45 @@ class Rough(Site):
         with self.page.expect_response("**/api/save"):
             self.page.keyboard.press("u")
         self.assertTrue(any(status == "saved" or notes == "call Ana" for status, notes in self.mine()))
+
+    def test_a_save_that_fails_takes_back_only_itself(self):
+        page, held = self.page, []
+        self.answered()
+        self.open_for_me()
+        self.save_job()
+        page.route("**/api/save", lambda r: held.append(r) if not held else r.fallback())
+        page.get_by_label("Applied on").fill("2026-12-05")
+        with page.expect_response("**/api/save"):
+            page.get_by_label("Notes").fill("call Ana")
+            page.get_by_label("Notes").blur()
+        held[0].fulfill(status=500, json={"error": "the disk is full"})
+        expect(page.locator("#toast")).to_contain_text("Not saved: the disk is full")
+        expect(page.get_by_label("Applied on")).to_have_value("")
+        expect(page.get_by_label("Notes")).to_have_value("call Ana")
+        self.assertEqual(self.mine(), [("saved", "call Ana")])
+
+    def test_a_note_that_is_not_saved_stays_in_its_box(self):
+        page = self.page
+        self.answered()
+        self.open_for_me()
+        self.save_job()
+        page.route("**/api/save", lambda r: r.fulfill(status=500, json={"error": "the disk is full"}))
+        page.get_by_label("Notes").fill("call Ana")
+        page.get_by_label("Notes").blur()
+        expect(page.locator("#toast")).to_contain_text("Not saved: the disk is full")
+        expect(page.get_by_label("Notes")).to_have_value("call Ana")
+
+    def test_applying_again_later_starts_from_a_new_date(self):
+        self.answered()
+        db.track(self.con, "s:Java Intern", "applied", "", "2026-12-01", None, "2026-12-03")
+        self.page.goto(self.url)
+        self.tab("Applications").click()
+        with self.page.expect_response("**/api/save"):
+            self.page.get_by_label("Status").select_option("")
+        self.tab("For me").click()
+        with self.page.expect_response("**/api/save"):
+            self.page.keyboard.press("a")
+        self.assertEqual(tuple(self.con.execute("SELECT status, applied_on, contact_on FROM tracking").fetchone()), ("applied", f"{datetime.now():%Y-%m-%d}", ""))
 
     def test_a_note_still_being_typed_survives_a_reload(self):
         self.answered()

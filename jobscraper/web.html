@@ -272,7 +272,7 @@ function alike(a, b) {
   return few.size > 0 && (few.size > 1 || many.size === 1) && [...few].every(w => many.has(w));
 }
 function group(list) {  // first job of each group -> the others
-  const groups = new Map(), firsts = {};
+  const groups = new Map(), firsts = Object.create(null);  // no names of its own: a company can be called Constructor
   for (const j of list) {
     const same = firsts[j.company.toLowerCase()] ??= [], first = j.company && !j.page && same.find(f => alike(f, j));
     if (first) groups.get(first).push(j);
@@ -541,7 +541,7 @@ function renderFilters() {
     if (picked[k]) n[picked[k]] ??= 0;  // a picked filter stays, even when no job has it here
     const options = Object.entries(n).sort((a, b) => b[1] - a[1]);
     const s = el("select", {ariaLabel: label, className: picked[k] ? "on" : ""}, el("button", {}, el("selectedcontent")), new Option(k === "place" ? myPlaces() : any, ""),
-                 ...options.map(([v, c]) => { const o = el("option", {value: v, selected: v === picked[k]}, says[v] || v, c && el("span", {textContent: ` (${c})`})); return o; }));
+                 ...options.map(([v, c]) => { const o = el("option", {value: v, selected: v === picked[k]}, says[v] || v, c ? el("span", {textContent: ` (${c})`}) : null); return o; }));
     s.onchange = () => { s.value ? picked[k] = s.value : delete picked[k]; s.className = s.value ? "on" : ""; $("#filters select[aria-label=Location]").options[0].text = myPlaces(); render(); };
     return el("span", {hidden: !(always || more || picked[k])}, lead + " ", s, ", ");
   }));
@@ -679,9 +679,9 @@ function select(j, open) {
   visit.last = Date.now();  // you're here, so the visit goes on
   current?.row?.setAttribute("aria-selected", "false");
   current = j;
-  if (open) document.body.classList.add("reading");
+  if (open) reading(true);
   $("#panel").hidden = !j;
-  if (!j) { document.body.classList.remove("reading"); return $("main").replaceChildren(); }
+  if (!j) { reading(false); return $("main").replaceChildren(); }
   drawTo(shown.indexOf(j) + 20);
   j.row.setAttribute("aria-selected", "true");
   j.row.scrollIntoView({block: "nearest"});
@@ -790,7 +790,17 @@ async function store(j, change) {
   tidy(j);
   saves++;
   try { await post("/api/save", {key: j.key, ...change}); }
-  catch (e) { Object.assign(j, before); tidy(j); render(); toast(`Not saved: ${e.message}. Is the site still running?`); }
+  catch (e) {
+    const said = `Not saved: ${e.message}. Is the site still running?`;
+    if ("notes" in change) toast(`${said} Your note is still in its box: change it to try again.`);
+    else {
+      if (typing) $("#track textarea")?.onchange();  // what you typed a moment ago
+      Object.assign(j, Object.fromEntries(Object.keys(change).filter(k => j[k] === change[k]).map(k => [k, before[k]])));  // only this: other changes may be saved
+      tidy(j);
+      render();
+      toast(said);
+    }
+  }
   saves++;  // begun and done: a list read in between may lack it
   return before;
 }
@@ -800,6 +810,7 @@ function mark(status, exact) {
   if (!exact && j.status === status) status = "";  // pressing the same key again takes it back
   const change = {status};
   if (status === "applied" && !j.applied_on) change.applied_on = date();
+  if (["", "saved"].includes(status)) change.applied_on = change.contact_on = "";  // or applying later would start with the old date
   if (["screen", "interview"].includes(status) && status !== j.status) change.contact_on = date();  // they answered: wait anew
   apply(change, status ? STATUS[status] : "Not tracked", exact);
 }
@@ -831,7 +842,7 @@ function closeAsk() { if (asking) toList(); asking = null; $("#ask").hidden = tr
 async function comeBack() {
   if (document.hidden) return Date.now() - visit.last < 4 * HOUR && localStorage.setItem("visit", JSON.stringify(visit));
   if (!$("#setup").hidden) return;  // don't lose half-filled settings
-  if (!opened && newVisit()) { await load(); return go(start()); }  // the tab was left open: fetch what's new
+  if (newVisit()) { await load(); go(opened ? view : start()); }  // the tab was left open: fetch what's new
   if (!opened || Date.now() - opened.at < 3000) return;
   const j = jobs.find(x => x.key === opened.j.key) || opened.j;  // the list may have been loaded again since
   opened = null;
@@ -872,8 +883,8 @@ function go(i, atOnce) {
   view = i;
   picked = kept[+["Saved", "Applications", "Deleted"].includes(VIEWS[i][0])];
   current = spot[i];
-  location.hash = i + 1;
-  document.body.classList.remove("reading");
+  reading(false);
+  if (inAddress() !== i) history.pushState(null, "", `#${i + 1}`);
   renderFilters();
   render();
   $("#list").focus({preventScroll: true});
@@ -932,7 +943,7 @@ function spreadOut() {
 function toggleRest() {
   if ($("#rest").hidden) return;
   unfolded = !unfolded;
-  if (unfolded) { document.body.classList.remove("reading"); render(); const first = shown.find(j => !sure(j)); select(first); (first.row.previousElementSibling || first.row).scrollIntoView({block: "start"}); }
+  if (unfolded) { reading(false); render(); const first = shown.find(j => !sure(j)); select(first); (first.row.previousElementSibling || first.row).scrollIntoView({block: "start"}); }
   else render();
   toList();
 }
@@ -941,27 +952,43 @@ const toList = () => $(document.body.classList.contains("reading") && innerWidth
 // Enter and Escape: into the job's text (where Space and Page Down scroll) and back. In a half-screen window only one of the two is in view.
 function openJob() {
   if (!current) return;
-  document.body.classList.add("reading");
+  reading(true);
   $("main").focus({preventScroll: true});
 }
 function closeJob() {
-  document.body.classList.remove("reading");
+  if (history.state === "reading") return history.back();
+  reading(false);
   current?.row.scrollIntoView({block: "nearest"});
   toList();
 }
+// In half a window the open job covers the list, so there Back closes it. Otherwise Back goes to the list you had open before.
+function reading(on) {
+  if (on === document.body.classList.contains("reading")) return;
+  document.body.classList.toggle("reading", on);
+  if (on && innerWidth <= 1080) history.pushState("reading", "");
+  else if (!on && history.state === "reading") history.replaceState(null, "");
+}
+const inAddress = () => VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : null;
+addEventListener("popstate", () => {
+  const i = inAddress();
+  if (i === null) return;
+  if (i !== view || !$("#setup").hidden) go(i, true);
+  else if (history.state !== "reading") closeJob();
+  else if (current) document.body.classList.add("reading");  // Forward
+});
 function showMore(on) {
   more = on;
   renderFilters();
   drawOwn();
 }
 function openFilters() {
-  document.body.classList.remove("reading");
+  reading(false);
   showMore(true);
   $("#filters select").focus();
 }
 $("#more").onclick = () => showMore(!more);
 function openSort() {
-  document.body.classList.remove("reading");
+  reading(false);
   $("#sort").focus();
   $("#sort").showPicker();
 }
@@ -1119,9 +1146,14 @@ async function reload() {
 const start = () => jobs.some(j => VIEWS[0][1](j) && sure(j)) ? 0 : 1;  // New, or For me when there's nothing new
 newVisit();
 renderFilters();  // the sentence, before the jobs are here
-view = VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : 0;
+view = inAddress() ?? 0;
 drawTabs(JSON.parse(localStorage.getItem("counts")) || []);
-load().then(() => { go(VIEWS[location.hash.slice(1) - 1] ? location.hash.slice(1) - 1 : start(), true); if (!settings.asked) openSetup(); watchScan(); })
+function enter() {
+  const i = inAddress() ?? start();
+  history.replaceState(null, "", `#${i + 1}`);  // not one more step for Back
+  go(i, true);
+}
+load().then(() => { enter(); if (!settings.asked) openSetup(); watchScan(); })
       .catch(() => $("#list").replaceChildren(el("p", {className: "empty", textContent: "Couldn't load your internships. Restart the site and refresh this page."})));
 </script>
 </body>
