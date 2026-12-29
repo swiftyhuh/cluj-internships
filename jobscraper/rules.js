@@ -30,8 +30,8 @@ const NOT_ME = /\bph\.?d\b|sweat equity/i;
 const ABROAD = new RegExp(String.raw`\b(?:enrolled|studying|must (?:be )?(?:reside|live|based|located)|residing|residen(?:cy|ts?)|right to work|work permit|authori[sz]ed to work)\b`
   + String.raw`(?:(?!romania|europe|\beu\b|anywhere)[^.;•\n]){0,80}?\b(?:(?:in|at|of) (?:the |an? )?(?:u\.s\.|usa|united states|uk|united kingdom|netherlands|canada|india|germany|france|spain|italy|poland|portugal|ukraine|switzerland|austria|ireland`
   + String.raw`|american|british|canadian|indian|german|french|spanish|italian|polish|portuguese|ukrainian|swiss|austrian|irish|dutch)|(?:in|of) the us)\b(?![^.;•\n]{0,80}(?:romania|europe|\beu\b|anywhere))`, "i");
-// You can apply: in Cluj, or remote and open to Romania, and nothing in the text rules you out.
-const canApply = j => mine(j) && j.eligible === "yes" && !j.many_cities && !NOT_ME.test(j.description) && !ABROAD.test(j.description);
+// You can apply: in Cluj, or remote and open to Romania, and nothing in the text rules you out. ruled_out: somebody read the text before, and it isn't here.
+const canApply = j => mine(j) && j.eligible === "yes" && !j.many_cities && !(j.ruled_out ?? (NOT_ME.test(j.description) || ABROAD.test(j.description)));
 // A star in your own notes marks a job you found worth applying to.
 const pick = j => j.notes.startsWith("★") && ["", "saved"].includes(j.status);
 // Best match: you can apply, and it asks for at least two of your skills (Settings).

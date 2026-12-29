@@ -305,12 +305,13 @@ class Web(unittest.TestCase):
             "Final-year students only": True,
         }
         jobs = [{**OPEN, "description": d} for d in cases]
-        others = [{**jobs[0], "eligible": "unclear"}, {**jobs[0], "eligible": "restricted"}, {**jobs[0], "langs": ["German"]}, {**jobs[0], "status": "applied"}]
+        others = [{**jobs[0], "ruled_out": True},  # the web app gets no texts: its export read them already
+                  {**jobs[0], "eligible": "unclear"}, {**jobs[0], "eligible": "restricted"}, {**jobs[0], "langs": ["German"]}, {**jobs[0], "status": "applied"}]
         code = RULES()
         code += f"console.log(JSON.stringify({json.dumps(jobs + others)}.map(canApply)))"
         out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(dict(zip(cases, out)), cases)
-        self.assertEqual(out[len(cases):], [False] * 4)
+        self.assertEqual(out[len(cases):], [False] * 5)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_rules(self):

@@ -420,6 +420,46 @@ class Lists(Site):
         expect(page.locator("#ask")).to_contain_text("Did you apply to Acme?")
         expect(self.tab("New")).to_contain_text("1")
 
+    def test_a_group_folds_away_when_you_press_its_heading(self):
+        page, now = self.page, datetime.now().isoformat(timespec="seconds")
+        for title, count, text in (("Java Intern", 30, "This internship is unpaid."), ("Marketing Intern", 3, "")):
+            for n in range(count):
+                db.upsert(self.con, Job("s", f"{title}{n}", f"https://x.y/{n}", title, f"{title} Company {n}", "Cluj-Napoca", "on-site", description=text), now)
+        self.con.commit()
+        self.answered()
+        page.goto(self.url + "#6")
+        rows, heads = page.locator("#list .job"), page.locator("#list h2")
+        unpaid = heads.get_by_role("button", name="Unpaid")
+        unpaid.click()
+        expect(heads).to_have_text(["Unpaid30", "Doesn't look like computer science3"])  # its number stays
+        expect(rows).to_have_count(3)
+        expect(unpaid).to_have_attribute("aria-expanded", "false")
+        expect(page.locator("main h1")).to_have_text("Marketing Intern")  # the open job was folded away: on to the next one
+        expect(page.locator("#count")).to_have_text("33 left out")
+        page.reload()
+        expect(rows).to_have_count(3)  # still folded on the next visit
+        heads.get_by_role("button", name="Doesn't").click()  # everything folded
+        expect(rows).to_have_count(0)
+        expect(heads).to_have_count(2)
+        page.keyboard.press("3")
+        expect(rows.first).to_be_visible()  # "Everything" has its own groups
+        page.keyboard.press("6")
+        unpaid.click()
+        expect(rows.first).to_contain_text("Java Intern")
+
+    def test_the_jobs_to_check_open_even_when_their_headings_are_folded(self):
+        page = self.page
+        self.job("Java Intern")
+        self.job("Web Intern", posted=f"{datetime.now() - timedelta(days=40):%Y-%m-%d}")
+        self.answered()
+        self.open_for_me()
+        page.keyboard.press("m")
+        page.locator("#list h2 button").last.click()
+        page.keyboard.press("m")
+        page.keyboard.press("m")
+        expect(page.locator("#list h2 button").last).to_be_in_viewport()
+        expect(page.locator("#panel")).to_be_visible()
+
     def test_a_star_is_not_part_of_the_title(self):
         self.job("Java Intern")
         db.track(self.con, "s:Java Intern", "saved", "★ apply", "")

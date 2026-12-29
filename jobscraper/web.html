@@ -69,7 +69,9 @@
   #list { flex:1; overflow:auto; outline:none; padding-bottom:12px; mask:linear-gradient(#000 calc(100% - 28px), transparent); }
   /* the keys work on the open job: the outline goes there, not around the whole list */
   #list:focus-visible .job[aria-selected=true], #list:focus-visible .empty { outline:2px solid var(--accent); outline-offset:-2px; border-radius:12px; }
-  #list h2 { margin:0; padding:18px 14px 8px; font-size:13.5px; font-weight:600; color:var(--soft); }
+  #list h2 { margin:0; padding:10px 6px 1px; font-size:13.5px; font-weight:600; color:var(--soft); }
+  #list h2 button { display:flex; align-items:center; width:100%; padding:8px; border-radius:8px; font-weight:600; text-align:left; } #list h2 button:hover { color:var(--ink); } #list h2 button:focus-visible { outline-offset:-2px; }
+  #list h2 button::after { content:""; width:6px; height:6px; margin:-3px 4px 0 auto; border:solid; border-width:0 1.8px 1.8px 0; rotate:45deg; opacity:.75; } #list h2 button[aria-expanded=false]::after { margin-top:0; rotate:-45deg; }
   #list h2 span { margin-left:7px; font-weight:400; font-variant-numeric:tabular-nums; }
   #list h2.act { color:var(--accent); }
   .job { position:relative; padding:11px 14px 12px; border-radius:12px; cursor:pointer; }
@@ -431,6 +433,24 @@ function rowFor(j) {
   j.row.ariaLabel = [pick(j) && "Worth applying", texts(j, "title"), texts(j, "company"), texts(j, "where"), j.asks.length && `asks for ${and(j.asks)}`, j.section].filter(Boolean).join(", ");  // Chrome gives rows out of view no name of their own
   return j.row;
 }
+// Press a heading and its jobs fold away, in this list, until you press it again. Kept in this browser.
+const folded = new Set(JSON.parse(localStorage.getItem("folded")));
+const foldName = part => `${VIEWS[view][0]}: ${part}`;
+const isFolded = part => sort === "best" && folded.has(foldName(part));
+const heading = (part, size) => el("h2", {role: "presentation", className: part === NUDGE ? "act" : ""},
+  el("button", {ariaExpanded: !isFolded(part), title: isFolded(part) ? "Show these jobs" : "Fold these jobs away", onclick: e => fold(part, e.currentTarget)}, part, el("span", {textContent: size})));
+function fold(part, button) {
+  const name = foldName(part), top = button.getBoundingClientRect().top, at = shown.findIndex(j => j.section === part);
+  if (current?.section === part) current = shown.slice(at).find(j => j.section !== part) || shown[at - 1] || null;  // its job goes too: on to the next one
+  folded.delete(name) || folded.add(name);
+  localStorage.setItem("folded", JSON.stringify([...folded]));
+  render();
+  const order = SECTIONS.indexOf(part), next = shown.findIndex(j => j.order > order);
+  drawTo((next < 0 ? shown.length : next) + 20);
+  const now = [...document.querySelectorAll("#list h2 button")].find(b => b.firstChild.textContent === part);
+  $("#list").scrollTop += now.getBoundingClientRect().top - top;  // what you pressed stays under the mouse
+  now.focus({preventScroll: true});
+}
 // "Everything" has 1700 rows and you see 8: only the first ones are in the page, and more come before you reach the end.
 const FIRST = 20;
 let drawTo = () => {};
@@ -446,7 +466,7 @@ function render() {
   const fit = finding ? all.filter(sure) : all, rest = finding ? all.filter(j => !sure(j)) : [];
   const groups = new Map(view <= tab("Everything") ? [...group(fit), ...(unfolded ? group(rest) : [])] : all.map(j => [j, []]));
   const firstOf = new Map([...groups].flatMap(([first, others]) => others.map(j => [j, first])));
-  shown = [...groups].flatMap(([first, others]) => spread.has(first.key) ? [first, ...others] : [first]);
+  shown = [...groups].flatMap(([first, others]) => isFolded(first.section) ? [] : spread.has(first.key) ? [first, ...others] : [first]);
   const total = finding ? inView.filter(sure).length : inView.length;
   const counts = VIEWS.map(([, test], i) => jobs.filter(j => test(j) && (i > tab("For me") || sure(j))).length);
   localStorage.setItem("counts", JSON.stringify(counts));
@@ -459,11 +479,13 @@ function render() {
   $("#list [aria-selected=true]")?.setAttribute("aria-selected", "false");  // the rows are used again
   drawOwn();
   const list = [], sizes = Object.groupBy([...groups.keys()], j => j.section);
-  let part, drawn = 0;
+  const parts = sort === "best" ? Object.keys(sizes) : [];  // the headings still to draw; a folded one has no rows, only its heading
+  let drawn = 0;
+  const headsTo = part => { while (parts.length) { const next = parts.shift(); list.push(heading(next, sizes[next].length)); if (next === part) break; } };
   const rowsTo = end => {  // the rows from the last drawn one to this one
     for (const j of shown.slice(drawn, end)) {
       const others = groups.get(j);
-      if (sort === "best" && others && j.section !== part) list.push(el("h2", {role: "presentation", className: j.section === NUDGE ? "act" : ""}, part = j.section, el("span", {textContent: sizes[part].length})));
+      if (others && parts.includes(j.section)) headsTo(j.section);
       const row = rowFor(j);
       row.querySelector(".like")?.remove();
       row.classList.toggle("other", !others);
@@ -472,6 +494,7 @@ function render() {
       row.ariaSetSize = shown.length;
       list.push(row);
     }
+    if (drawn === shown.length) headsTo();
     return list.splice(0);
   };
   drawTo = end => { if (drawn < Math.min(end, shown.length)) $("#list").append(...rowsTo(end)); };
@@ -943,8 +966,11 @@ function spreadOut() {
 function toggleRest() {
   if ($("#rest").hidden) return;
   unfolded = !unfolded;
-  if (unfolded) { reading(false); render(); const first = shown.find(j => !sure(j)); select(first); (first.row.previousElementSibling || first.row).scrollIntoView({block: "start"}); }
-  else render();
+  if (unfolded) reading(false);
+  render();
+  const first = unfolded && shown.find(j => !sure(j));
+  if (first) { select(first); (first.row.previousElementSibling || first.row).scrollIntoView({block: "start"}); }
+  else if (unfolded) { drawTo(shown.length); $("#list").scrollTop = $("#list").scrollHeight; }  // all folded: their headings
   toList();
 }
 $("#rest").onclick = toggleRest;
