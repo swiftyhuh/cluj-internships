@@ -12,7 +12,7 @@ import requests
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
-UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+UA = "Mozilla/5.0 (compatible; jobscraper; personal use)"  # we say that we're a program: a site may refuse us, and then we don't read it
 PROFILE_DIR = Path(__file__).resolve().parent.parent / ".browser-profile"
 RETRY_STATUS = {429, 500, 502, 503, 504}
 GONE = (404, 410)  # an answer, not a failure: the page doesn't exist
@@ -98,7 +98,6 @@ class Browser:
         self.headless, self.logins = headless, logins
         self._pw = None
         self._ctx = None
-        self.ua = ""
 
     def __enter__(self):
         self._pw = sync_playwright().start()
@@ -111,19 +110,9 @@ class Browser:
 
     def _context(self):
         if not self._ctx:  # not before a page needs it: freehire alone runs without Chrome
-            # Headless Chrome says "HeadlessChrome" in its user agent and some sites (eJobs) block that;
-            # send the normal UA of the same Chrome version instead.
-            if not self.logins:
-                b = self._pw.chromium.launch(channel="chrome", headless=self.headless)
-                self._ctx = b.new_context(locale="en-US", user_agent=UA.replace("131.0", b.version))
-                return self._ctx
-            if not self.ua:
-                b = self._pw.chromium.launch(channel="chrome", headless=True)
-                self.ua = UA.replace("131.0", b.version)
-                b.close()
-            self._ctx = self._pw.chromium.launch_persistent_context(
-                str(PROFILE_DIR), channel="chrome", headless=self.headless, locale="en-US", user_agent=self.ua
-            )
+            how = {"channel": "chrome", "headless": self.headless}
+            self._ctx = (self._pw.chromium.launch_persistent_context(str(PROFILE_DIR), locale="en-US", **how) if self.logins
+                         else self._pw.chromium.launch(**how).new_context(locale="en-US"))
         return self._ctx
 
     def html(self, url: str, delay: float = 1.5, tries: int = 3, wait_for: str = "") -> str | None:

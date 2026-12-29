@@ -59,6 +59,11 @@ In `jobscraper/config.py`:
   so turning it on is at your own risk.
 - `BESTJOBS`: off. Its terms forbid reading it with a program, so this is at your own risk too.
 
+## Being fair to the sites
+
+The scan tells every site that it is a program, pauses between pages, and keeps to the limits a site states. It never gets around a
+login or a human check. Every job links to where it was posted.
+
 ## Your data
 
 Jobs and applications are in `jobs.db`, and your signed-in browser sessions in `.browser-profile/`. Git ignores both. Never share them.

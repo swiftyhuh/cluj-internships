@@ -118,6 +118,18 @@ class Scan(unittest.TestCase):
             self.assertIsNone(fetch.get_json("https://x.y", delay=0))
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [45, 45])
 
+    def test_we_say_that_we_are_a_program(self):
+        for agent in (fetch.UA, fetch._http.headers["User-Agent"]):
+            self.assertIn("jobscraper", agent)
+            self.assertNotIn("Chrome", agent)
+
+        def options(logins):
+            with mock.patch.object(fetch, "sync_playwright") as pw:
+                with fetch.Browser(logins=logins) as browser:
+                    browser._context()
+                return str(pw.mock_calls)
+        self.assertFalse(any("user_agent" in options(logins) for logins in (True, False)))  # Chrome introduces itself
+
     def test_helpers_share_one_pace(self):  # freehire counts all our requests together
         starts, turn = [], threading.Lock()
 

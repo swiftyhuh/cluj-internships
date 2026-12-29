@@ -1,6 +1,7 @@
 """Company career pages against a fake browser: which links count as jobs. No network."""
 import unittest
 from datetime import date
+from unittest import mock
 
 from jobscraper import db
 from jobscraper.classify import classify
@@ -17,8 +18,6 @@ LIST = f"""<nav><a href="/career/internships">Internships at Yonder</a></nav>
 
 
 class FakeBrowser:
-    last_status = 404
-
     def __init__(self, pages):
         self.pages, self.opened = pages, []
 
@@ -29,16 +28,24 @@ class FakeBrowser:
 
 class Companies(unittest.TestCase):
     def test_takes_job_links_and_opens_only_internships(self):
-        browser = FakeBrowser({"job": LIST, "java": "<p>Write Java.</p>", "web": "<p>Our Cluj office.</p><footer>x</footer>"})
-        jobs = {j.url.rsplit("/", 1)[-1]: j for j in companies.SOURCES["yonder"].read(browser, lambda key: False)}
+        browser = FakeBrowser({"careers": LIST, "java": "<p>Write Java.</p>", "web": "<p>Our Cluj office.</p><footer>x</footer>"})
+        with mock.patch.object(companies, "_gone", lambda url: url.endswith("/gone")):
+            jobs = {j.url.rsplit("/", 1)[-1]: j for j in companies.SOURCES["datavid"].read(browser, lambda key: False)}
         self.assertEqual(sorted(jobs), ["java", "php", "web"])  # not the menu, the dead link, last year's or Facebook
-        self.assertEqual(browser.opened, ["job", "java", "web", "gone"])
-        self.assertEqual((jobs["java"].title, jobs["java"].company), ("Java Internship", "Yonder"))
+        self.assertEqual(browser.opened, ["careers", "java", "web"])
+        self.assertEqual((jobs["java"].title, jobs["java"].company), ("Java Internship", "Datavid"))
         self.assertEqual([classify(jobs[k])["place"] for k in ("java", "web")], ["Cluj-Napoca"] * 2)
+
+    def test_sites_that_refuse_a_hidden_chrome_are_read_without_one(self):
+        with mock.patch.object(companies, "get_text", return_value=LIST) as get:
+            jobs = companies.SOURCES["yonder"].read(None, lambda key: True)
+            companies.SOURCES["blankfactor"].read(None, lambda key: True)
+        self.assertIn("Senior PHP Developer", [j.title for j in jobs])
+        self.assertEqual((get.call_count, companies.SOURCES["yonder"].via, companies.SOURCES["zynk"].via), (2, "http", "guest"))
 
     def test_page_that_doesnt_open_is_an_error_not_zero_jobs(self):
         with self.assertRaises(RuntimeError):
-            companies.SOURCES["yonder"].read(FakeBrowser({}), lambda key: False)
+            companies.SOURCES["datavid"].read(FakeBrowser({}), lambda key: False)
 
     def test_internship_already_on_a_page_is_shown_on_the_first_look(self):  # Zynk, Dec 2026
         look = lambda html: [j.title for j in companies.SOURCES["zynk"].read(FakeBrowser({"careers": html}), lambda key: False) if classify(j)]

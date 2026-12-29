@@ -13,10 +13,11 @@ from datetime import date
 from functools import partial
 from urllib.parse import urljoin
 
+import requests
 from bs4 import BeautifulSoup
 
 from ..classify import CLUJ, INTERN, norm, worth_details
-from ..fetch import GONE
+from ..fetch import GONE, UA, get_text
 from ..model import Job, Source
 from .ro_boards import _mode, _text
 
@@ -32,6 +33,7 @@ LISTS = {  # source name: (company, city when the page doesn't say, pages)
     "synopsys": ("Synopsys", "", ["https://careers.synopsys.com/location/cluj-jobs/44408/798549-681291/3"]),
 }
 NEWEST_ONLY = {"mhp"}  # its page shows 10 jobs
+NO_CHROME = {"yonder", "blankfactor"}  # they refuse a hidden Chrome, but answer a program that says it is one
 WATCHED = {  # source name: (company in Cluj, page)
     "axonsoft": ("AXON Soft", "https://axon-soft.com/careers/"),
     "transart": ("Transart", "https://www.transart.ro/internship/"),
@@ -129,11 +131,22 @@ def _soup(html: str) -> BeautifulSoup:
     return soup
 
 
+def _open(browser, url: str, **how) -> str | None:
+    return browser.html(url, **how) if browser else get_text(url, delay=1.5)
+
+
+def _gone(url: str) -> bool:
+    try:
+        return requests.get(url, headers={"User-Agent": UA}, timeout=15).status_code in GONE
+    except requests.RequestException:
+        return False
+
+
 def _read(name: str, browser, have_details) -> list[Job]:
     company, city, pages = LISTS[name]
     jobs: dict[str, Job] = {}
     for page in pages:
-        html = browser.html(page, wait_for="a[href*='job'], a[href*='/o/'], a[href*='career']")
+        html = _open(browser, page, wait_for="a[href*='job'], a[href*='/o/'], a[href*='career']")
         if html is None:
             raise RuntimeError(f"couldn't open {page}")
         for a in _soup(html).select("a[href]"):
@@ -148,10 +161,11 @@ def _read(name: str, browser, have_details) -> list[Job]:
             jobs[url] = Job(name, url, url, title, company, "Cluj-Napoca" if CLUJ.search(norm(card)) else city, _mode(card))
     for job in list(jobs.values()):
         if worth_details(job) and not have_details(job.key):
-            html = browser.html(job.url)
+            if _gone(job.url):  # companies leave links to closed internships on their pages
+                del jobs[job.url]
+                continue
+            html = _open(browser, job.url)
             if html is None:
-                if browser.last_status in GONE:  # companies leave links to closed internships on their pages
-                    del jobs[job.url]
                 continue
             job.description = _text(_soup(html).body)
             if not job.location and CLUJ.search(norm(job.description)):
@@ -161,7 +175,7 @@ def _read(name: str, browser, have_details) -> list[Job]:
 
 def _watch(name: str, browser, have_details) -> list[Job]:
     company, page = WATCHED[name]
-    html = browser.html(page, delay=0, wait_for="h1, h2, h3")  # one page per site: no need to wait between them
+    html = _open(browser, page, delay=0, wait_for="h1, h2, h3")  # one page per site: no need to wait between them
     if html is None:
         raise RuntimeError(f"couldn't open {page}")
     soup = _soup(html)
@@ -184,5 +198,9 @@ def _watch(name: str, browser, have_details) -> list[Job]:
     return [seen, now]
 
 
-SOURCES = {name: Source(partial(_read, name), via="guest", partial=name in NEWEST_ONLY) for name in LISTS}
-SOURCES |= {name: Source(partial(_watch, name), via="guest") for name in WATCHED}
+def _via(name: str) -> str:
+    return "http" if name in NO_CHROME else "guest"
+
+
+SOURCES = {name: Source(partial(_read, name), via=_via(name), partial=name in NEWEST_ONLY) for name in LISTS}
+SOURCES |= {name: Source(partial(_watch, name), via=_via(name)) for name in WATCHED}

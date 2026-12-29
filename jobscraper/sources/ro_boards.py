@@ -1,4 +1,4 @@
-"""Romanian job boards: eJobs, Hipo, BestJobs, juniors.ro. HTML pages, loaded through the logged-in Chrome profile."""
+"""Romanian job boards: eJobs and Hipo over plain HTTP, BestJobs and juniors.ro through the logged-in Chrome profile."""
 import re
 from datetime import date, timedelta
 from urllib.parse import urljoin
@@ -6,9 +6,10 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
 from ..classify import CLUJ, norm, worth_details
-from ..fetch import unread
+from ..fetch import get_text, unread
 from ..model import Job, Source
 
+PAUSE = 1.5  # seconds between two pages of a site, plus up to the same again at random
 RO_MONTHS = {"ian": 1, "jan": 1, "feb": 2, "mar": 3, "apr": 4, "mai": 5, "may": 5, "iun": 6, "jun": 6, "iul": 7,
              "jul": 7, "aug": 8, "sep": 9, "oct": 10, "noi": 11, "nov": 11, "dec": 12}
 
@@ -38,13 +39,13 @@ def _time(s: str) -> str:
 
 
 # ---------- eJobs: career level "internship" pages, Cluj + remote; work mode lives on the detail page ----------
-def ejobs(browser, have_details) -> list[Job]:
+def ejobs(_browser, have_details) -> list[Job]:
     jobs: dict[str, Job] = {}
     for path in ("cluj-napoca/internship", "remote/internship"):
         here = set()  # of this search only: its first page may hold only jobs another search already found
-        for page in range(1, 30):
+        for page in range(1, 11):  # its robots.txt allows programs ten pages
             url = f"https://www.ejobs.ro/locuri-de-munca/{path}" + (f"/pagina{page}" if page > 1 else "")
-            cards = BeautifulSoup(browser.html(url) or "", "lxml").select(".job-card-wrapper")  # wraps full cards and lazy placeholders
+            cards = BeautifulSoup(get_text(url, delay=PAUSE) or "", "lxml").select(".job-card-wrapper")  # wraps full cards and lazy placeholders
             before = len(here)
             for c in cards:
                 link = c.select_one("a[href*='/user/locuri-de-munca/']")
@@ -61,9 +62,11 @@ def ejobs(browser, have_details) -> list[Job]:
                     posted=_date(_text(c.select_one(".job-card-content-top__date")))))
             if len(here) == before:  # past the last page eJobs repeats a page instead of returning nothing
                 break
+        else:
+            unread.pages += 1  # there may be more
     for job in jobs.values():
         if worth_details(job) and not have_details(job.key):
-            s = BeautifulSoup(browser.html(job.url) or "", "lxml")
+            s = BeautifulSoup(get_text(job.url, delay=PAUSE) or "", "lxml")
             crit = s.find(string=re.compile("Criterii job"))
             crit_text = _text(crit.find_parent("section") or crit.parent.parent) if crit else ""
             job.mode = job.mode or _mode(crit_text)
@@ -73,7 +76,7 @@ def ejobs(browser, have_details) -> list[Job]:
 
 
 # ---------- Hipo: student/graduate board; "Internship" search covers all of Romania ----------
-def hipo(browser, have_details) -> list[Job]:
+def hipo(_browser, have_details) -> list[Job]:
     jobs: dict[str, Job] = {}
     # (path, remote, level, city): the Internship category (all Romania), remote jobs, and keyword searches in Cluj.
     # Keyword hits are noisy (Hipo also matches descriptions), so they get no level: the title must say intern.
@@ -83,7 +86,7 @@ def hipo(browser, have_details) -> list[Job]:
     for base, remote, level, city in lists:
         here = set()
         for n in range(1, 20):
-            soup = BeautifulSoup(browser.html(f"https://www.hipo.ro/locuri-de-munca/{base}/{n}") or "", "lxml")
+            soup = BeautifulSoup(get_text(f"https://www.hipo.ro/locuri-de-munca/{base}/{n}", delay=PAUSE) or "", "lxml")
             before = len(here)
             for a in soup.select("a.job-title[href*='/locuri_de_munca/']"):
                 m = re.search(r"/locuri_de_munca/(\d+)/", a["href"])
@@ -103,7 +106,7 @@ def hipo(browser, have_details) -> list[Job]:
     for job in jobs.values():  # generic titles like "Internship 2027" need the text to tell if they're CS
         here = job.mode == "remote" or not job.location or CLUJ.search(norm(job.location))  # others are dropped anyway
         if here and worth_details(job) and not have_details(job.key):
-            job.description = _text(BeautifulSoup(browser.html(job.url) or "", "lxml").select_one("#anunt-content"))
+            job.description = _text(BeautifulSoup(get_text(job.url, delay=PAUSE) or "", "lxml").select_one("#anunt-content"))
     return list(jobs.values())
 
 
@@ -181,4 +184,4 @@ def juniors(browser, _have) -> list[Job]:
     return list(jobs.values())
 
 
-SOURCES = {"ejobs": Source(ejobs), "hipo": Source(hipo), "bestjobs": Source(bestjobs), "juniors": Source(juniors)}
+SOURCES = {"ejobs": Source(ejobs, via="http"), "hipo": Source(hipo, via="http"), "bestjobs": Source(bestjobs), "juniors": Source(juniors)}

@@ -58,8 +58,20 @@ EJOBS_PLACEHOLDER = """<li class="job-card-wrapper"><div class="job-card-wrapper
 
 
 class Ejobs(unittest.TestCase):
-    def read(self, html):
-        return ro_boards.ejobs(FakeBrowser(lambda url: html), lambda key: True)  # True: don't open the job pages
+    def read(self, page):
+        with mock.patch.object(ro_boards, "get_text", lambda url, **_: page if isinstance(page, str) else page(url)):
+            return ro_boards.ejobs(None, lambda key: True)  # True: don't open the job pages
+
+    def test_stays_within_the_pages_ejobs_allows_programs(self):
+        asked = []
+
+        def page(url):
+            asked.append(url)
+            return EJOBS_CARD.replace("/101", f"/{len(asked)}")  # a new job on every page: the list never ends
+        fetch.unread.pages = 0
+        self.read(page)
+        self.assertEqual(len(asked), 20)  # two searches of ten pages, see its robots.txt
+        self.assertEqual(fetch.unread.pages, 2)  # there may be more: this scan mustn't close any job
 
     def test_reads_a_card_and_stops_when_the_site_repeats_its_last_page(self):
         jobs = self.read(EJOBS_CARD)  # every page number answers with the same card
