@@ -10,9 +10,22 @@ from ..model import Job, Source
 MAX_PAGES = 100  # so that a site that never ends can't hold up the scan; reaching it makes the scan incomplete
 
 
+def _mended(s: str | None) -> str:
+    """RemoteOK reads its UTF-8 as Latin-1: "hasnâ\x80\x99t" -> "hasn’t"."""
+    def mend(m: re.Match) -> str:
+        try:
+            return m[0].encode("latin-1").decode()
+        except UnicodeDecodeError:  # these letters were right
+            return m[0]
+    return re.sub(r"[\x80-\xff]{2,}", mend, s or "")
+
+
 def _plain(s) -> str:
     """HTML to text that keeps paragraphs and list items on their own lines."""
-    s = re.sub(r"(?i)<li[^>]*>", "\n• ", s or "")
+    s = s or ""
+    if re.search(r"(?i)&lt;/?(?:p|div|li|ul|ol|br|strong|h\d)\b", s):  # Arbeitnow sends some of its HTML written as text
+        s = html.unescape(s)
+    s = re.sub(r"(?i)<li[^>]*>", "\n• ", s)
     s = re.sub(r"(?i)<br[^>]*>|</?(?:p|div|ul|ol|h\d|tr|section)\b[^>]*>", "\n", s)
     s = html.unescape(re.sub(r"<[^>]+>", " ", s)).replace("\xa0", " ")
     return re.sub(r"\s*\n\s*\n\s*", "\n\n", re.sub(r"[ \t]+", " ", s)).strip()
@@ -45,8 +58,8 @@ def remotive(_browser, _have) -> list[Job]:
 
 def remoteok(_browser, _have) -> list[Job]:
     data = get_json("https://remoteok.com/api") or []
-    return [Job("remoteok", str(j["id"]), j["url"], j.get("position", ""), j.get("company", ""), "Remote", "remote",
-                region=j.get("location") or "", posted=_day(j.get("date")), description=_plain(j.get("description")))
+    return [Job("remoteok", str(j["id"]), j["url"], _mended(j.get("position")), _mended(j.get("company")), "Remote", "remote",
+                region=_mended(j.get("location")), posted=_day(j.get("date")), description=_plain(_mended(j.get("description"))))
             for j in data if "position" in j]
 
 

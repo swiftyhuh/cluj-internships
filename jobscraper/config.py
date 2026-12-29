@@ -2,8 +2,7 @@ from pathlib import Path
 
 # ---------- Your settings ----------
 # What to show, which companies to hide and when to scan are on the website's Settings tab.
-# LinkedIn forbids automated browsing and can restrict or close your account for it, even at this slow pace.
-# At your own risk: set it to True, then sign in once with `python -m jobscraper login`.
+# LinkedIn forbids automated reading, also of the pages it shows without an account, which is all we open: three a day. At your own risk.
 LINKEDIN = False
 # BestJobs' terms forbid reading it with a program. At your own risk too.
 BESTJOBS = False
@@ -14,20 +13,6 @@ DB_PATH = ROOT / "jobs.db"
 REPORT_DAYS = 30         # drop jobs no scan has seen for this long (complete scans drop closed ones sooner, see db.py)
 HEADLESS = True          # False = watch the browser work
 MAX_AGE_HOURS = None     # set by --hours: only postings from the last N hours
-
-# LinkedIn runs logged in with your account: keep these numbers low.
-LINKEDIN_MAX_REQUESTS = 60    # pages per run, searches + job pages
-LINKEDIN_JOB_PAGES = 30       # of those, kept for opening new jobs (description, full/part-time)
-LINKEDIN_MAX_PAGES = 5        # per search, 25 jobs per page
-LINKEDIN_DELAY = 8.0          # seconds between pages, plus up to the same again at random
-LINKEDIN_INTERN = 'intern OR internship OR trainee OR "working student" OR stagiu OR academy'
-LINKEDIN_AREAS = [            # remote searches, one per line and place
-    'software OR developer OR backend OR frontend OR "full stack" OR mobile OR java OR python OR react',
-    'data OR "machine learning" OR AI OR database OR analytics',
-    'cybersecurity OR security OR devops OR cloud OR QA OR testing OR embedded OR firmware',
-]
-LINKEDIN_CLUJ = "90010081"                   # LinkedIn place ids; it ignores place names in the URL
-LINKEDIN_REMOTE = ["91000000", "92000000"]   # European Union, Worldwide
 
 # Well-known companies whose on-site internships in the EU are worth seeing too (in "Left out"). Names as in freehire's links.
 BIG_COMPANIES = """google microsoft stripe amazon amazon-com-services meta apple nvidia adobe oracle cloudflare databricks datadog palantir
@@ -48,7 +33,5 @@ REMOTE_KEYWORDS = [
 
 # Opened by `python -m jobscraper login`, so you can sign in once by hand.
 LOGIN_URLS = ["https://juniors.ro/login", "https://www.ejobs.ro/", "https://www.hipo.ro/"]
-if LINKEDIN:
-    LOGIN_URLS.append("https://www.linkedin.com/login")
 if BESTJOBS:
     LOGIN_URLS.append("https://www.bestjobs.eu/")

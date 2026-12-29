@@ -233,6 +233,19 @@ class OnlyTheLastWeek(unittest.TestCase):
                 con.close()
 
 
+class Letters(unittest.TestCase):
+    def test_remoteok_letters_are_mended(self):
+        broken = "our mission hasn’t changed — café\xa0£5".encode().decode("latin-1")
+        with mock.patch.object(remote_boards, "get_json", return_value=[{"id": 1, "url": "u", "position": broken, "description": broken},
+                                                                        {"id": 2, "url": "u", "position": "café"}]):
+            jobs = remote_boards.remoteok(None, None)
+        self.assertEqual([jobs[0].title, jobs[0].description, jobs[1].title], ["our mission hasn’t changed — café\xa0£5", "our mission hasn’t changed — café £5", "café"])
+
+    def test_html_written_as_text_is_still_html(self):
+        self.assertEqual(remote_boards._plain("&lt;p&gt;You know C++ &amp;amp; Java&lt;/p&gt;&lt;li&gt;x &amp;lt; y&lt;/li&gt;"), "You know C++ & Java\n\n• x < y")
+        self.assertEqual(remote_boards._plain("<p>if a &lt; b</p>"), "if a < b")
+
+
 # ---------- The five JSON boards ----------
 # name -> the address's answer for a list of postings
 ANSWERS = {

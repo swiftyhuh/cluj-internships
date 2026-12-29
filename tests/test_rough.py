@@ -195,7 +195,8 @@ class Lists(Site):
     def test_pages_of_open_jobs_are_not_read_as_closed(self):
         texts = ("Applications are reviewed until the position is filled.",
                  "This posting stays open until the role has been filled.",
-                 "The position is not available for visa sponsorship.")
+                 "The position is not available for visa sponsorship.",
+                 "We are no longer accepting applications from the UK.")
         self.assertEqual([t for t in texts if links.says_closed(t)], [])
 
 

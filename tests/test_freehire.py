@@ -3,7 +3,7 @@ import unittest
 from collections import Counter
 from unittest import mock
 
-from jobscraper.classify import classify, worth_a_look
+from jobscraper.classify import classify, describe, worth_a_look
 from jobscraper.sources import freehire
 
 JOB = {"public_slug": "bosch-1", "title": "Working Student Embedded ADAS Software", "company": "Bosch Group",
@@ -56,6 +56,22 @@ class Freehire(unittest.TestCase):
             return {"data": hits[:100], "meta": {"total": len(hits)}}
         with mock.patch.object(freehire, "get_json", api):
             self.assertEqual(len(freehire._query({})), 240)
+
+    def read(self, **kw):
+        with mock.patch.object(freehire, "get_json", lambda url, params=None, **_: {"data": [{**JOB, **kw}], "meta": {"total": 1}}):
+            return next(freehire.fetch(None, None))
+
+    def test_every_city_of_a_job_counts(self):
+        iasi = {"title": "Java Intern", "location": "Iasi, Romania", "reality": {"mass_posting_count": 3}}
+        row = classify(self.read(**iasi, cities=["Iasi", "Cluj-Napoca"]))
+        self.assertEqual((row["place"], row["many_cities"]), ("Cluj-Napoca", False))
+        self.assertFalse(describe(self.read(**iasi, cities=["Iasi", "Brasov"]))["many_cities"])  # freehire knows them all: no need to guess
+        self.assertTrue(describe(self.read(**iasi))["many_cities"])
+
+    def test_a_filter_freehire_no_longer_knows_is_an_error(self):  # it would answer with all its 9 million jobs
+        answer = {"data": [JOB], "meta": {"total": 9101108, "ignored_params": [{"param": "cities"}]}}
+        with mock.patch.object(freehire, "get_json", return_value=answer), self.assertRaisesRegex(RuntimeError, "cities"):
+            freehire._query({"cities": "Cluj-Napoca"})
 
     def test_slower_where_freehire_allows_less(self):
         pauses = {}

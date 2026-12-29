@@ -56,6 +56,12 @@ class Web(unittest.TestCase):
         self.job("3", title="Junior Java Developer", company="C"), self.job("4", title="Junior Accountant", company="D")
         self.assertEqual({r["company"]: r["left_out"] for r in web.all_rows(self.con)}, {"B": classify.UNPAID, "C": classify.JUNIOR})
 
+    def test_one_company_written_in_several_ways(self):
+        for i, (title, company) in enumerate((("Java Intern", "Wurl, LLC"), ("Java Intern", "Wurl"), ("Java - Intern", "WURL Inc."), ("Java Intern", "Wurlitzer"),
+                                              ("C++ Intern", "Wurl"), ("C# Intern", "Wurl"), ("Java Intern", "Group SA"), ("Java Intern", "Technologies SRL"))):
+            self.job(str(i), title=title, company=company, source=f"s{i}")
+        self.assertEqual(sorted(len(r["sources"]) for r in web.all_rows(self.con)), [1, 1, 1, 1, 1, 3])
+
     def test_only_changed_jobs_are_sorted_again(self):
         self.job("1"), self.job("2", title="Finance Intern", location="Paris"), self.job("3", title="Web Intern", description="Unpaid.")
 

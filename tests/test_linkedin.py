@@ -1,71 +1,51 @@
-"""LinkedIn source against a fake browser: card parsing, page limit, stop at a login/security page. No network."""
+"""LinkedIn's pages for visitors, against made-up ones: card reading, the page limit, a refusal. No network."""
 import unittest
 from unittest import mock
 
-from bs4 import BeautifulSoup
-
-from jobscraper import config
+from jobscraper import __main__ as cli
+from jobscraper import db, fetch
 from jobscraper.sources import linkedin
 
 
-def card(jid, *texts):
-    inner = "".join(f"<p>{t}</p>" for t in texts)
-    return f'<div componentkey="job-card-component-ref-{jid}">{inner}</div>' * 2  # LinkedIn renders each card twice
-
-
-class FakeBrowser:
-    """Every search page is full of new CS internships, every job page has a description."""
-
-    def __init__(self, wall_at=None, where="Cluj-Napoca (Hybrid)"):
-        self.urls, self.last_url, self.last_status, self.wall_at, self.where = [], "", 200, wall_at, where
-
-    def show(self):
-        pass
-
-    def html(self, url, **_):
-        self.urls.append(url)
-        self.last_url = "https://www.linkedin.com/checkpoint/x" if len(self.urls) == self.wall_at else url
-        if "/jobs/view/" in url:
-            return '<p>Part-time</p><p>About the job</p><p>Full-time</p><p data-testid="expandable-text-box">Text</p>'
-        n = len(self.urls) * 100
-        return "".join(card(n + i, "Java Intern", "Acme", self.where) for i in range(25))
+def card(jid, title="Java Intern", company="Acme", place="Cluj-Napoca, Cluj, Romania", posted="2026-12-28"):
+    return f"""<li><div class="base-card" data-entity-urn="urn:li:jobPosting:{jid}">
+      <a class="base-card__full-link" href="https://ro.linkedin.com/jobs/view/x-{jid}?trk=1"></a>
+      <h3 class="base-search-card__title"> {title} </h3><h4 class="base-search-card__subtitle"><a>{company}</a></h4>
+      <span class="job-search-card__location">{place}</span><time datetime="{posted}">1 day ago</time></div></li>"""
 
 
 class LinkedIn(unittest.TestCase):
-    def test_parse_cards(self):
-        html = (card(1, "Selected, Java Intern (m/f) (Verified job)", "Java Intern (m/f)", "Acme", "Cluj-Napoca (Hybrid)",
-                     "Posted 2 days ago", "2 days ago")
-                + card(2, "QA Intern", "Beta", "Romania (Remote)") + card(3, "C++ Intern", "Gamma", "Cluj-Napoca"))
-        jobs = linkedin.parse_cards(BeautifulSoup(html, "lxml"))
-        self.assertEqual([(j.title, j.company, j.location, j.mode) for j in jobs],
-                         [("Java Intern (m/f)", "Acme", "Cluj-Napoca", "hybrid"), ("QA Intern", "Beta", "Romania", "remote"),
-                          ("C++ Intern", "Gamma", "Cluj-Napoca", "")])
-        self.assertTrue(jobs[0].posted and not jobs[1].posted)
+    def scan(self, *pages):
+        """One scan where LinkedIn answers with these pages, one after another; a number is an HTTP error."""
+        asked, answers = [], iter(pages)
 
-    def test_page_limit_keeps_room_for_job_pages(self):
-        b = FakeBrowser()
-        jobs = list(linkedin.fetch(b, lambda key: False))
-        self.assertEqual(len(b.urls), config.LINKEDIN_MAX_REQUESTS)
-        self.assertEqual(sum("/jobs/view/" in u for u in b.urls), config.LINKEDIN_JOB_PAGES)
-        self.assertEqual((jobs[-1].description, jobs[-1].time), ("Text", "part-time"))
+        def get(url, params, **_):
+            asked.append((url, params))
+            page = next(answers)
+            return mock.Mock(ok=isinstance(page, str), text=page, status_code=200 if isinstance(page, str) else page)
+        con = db.connect(":memory:")
+        self.addCleanup(con.close)
+        with mock.patch.dict(cli.SOURCES, linkedin.SOURCES), mock.patch.object(fetch._http, "get", get), mock.patch.object(fetch.time, "sleep"), \
+                mock.patch("builtins.print"), mock.patch("sys.stderr"):
+            warning = cli.scan(con, None, "linkedin", "2026-12-29T13:00:00")
+        return db.found(con, "linkedin", "2026-12-29T13:00:00"), warning, asked
 
-    def test_known_jobs_are_returned_again_but_not_reopened(self):
-        b = FakeBrowser()
-        self.assertTrue(list(linkedin.fetch(b, lambda key: True)))  # returned, so their last_seen is refreshed
-        self.assertFalse(any("/jobs/view/" in u for u in b.urls))
+    def test_reads_every_new_job_in_cluj_whatever_its_title(self):
+        jobs, warning, asked = self.scan(card(11) + card(12, "Cook", place="Florești, Cluj, Romania"), card(12, "Cook") + card(13), card(14))
+        self.assertEqual(sorted(j.id for j in jobs), ["11", "12", "13", "14"])
+        self.assertEqual((jobs[0].title, jobs[0].company, jobs[0].location, jobs[0].posted, jobs[0].url),
+                         ("Java Intern", "Acme", "Cluj-Napoca, Cluj, Romania", "2026-12-28", "https://www.linkedin.com/jobs/view/11"))
+        self.assertEqual((warning, [p["start"] for _, p in asked]), ("", [0, 10, 20]))
+        self.assertFalse(any("keywords" in p for _, p in asked))  # its search by word finds almost no internships
 
-    def test_opens_only_jobs_the_user_could_take(self):
-        for where, opened in (("Berlin (Remote)", True), ("Berlin (Hybrid)", False), ("Berlin", False), ("Cluj-Napoca", True)):
-            b = FakeBrowser(where=where)
-            list(linkedin.fetch(b, lambda key: False))
-            self.assertEqual(any("/jobs/view/" in u for u in b.urls), opened, where)
+    def test_stops_at_the_first_refusal_and_keeps_what_it_has(self):
+        jobs, warning, asked = self.scan(card(11), 429, card(12))
+        self.assertEqual(([j.id for j in jobs], len(asked)), (["11"], 2))
+        self.assertIn("1 pages couldn't be read", warning)
 
-    def test_stops_at_security_check(self):
-        b, got = FakeBrowser(wall_at=3), []
-        with self.assertRaises(linkedin.Stop), mock.patch("builtins.print"):
-            for j in linkedin.fetch(b, lambda key: False):
-                got.append(j)
-        self.assertEqual((len(b.urls), len(got)), (3, 50))  # no page after the wall; earlier jobs kept
+    def test_a_page_without_jobs_at_first_means_the_site_changed(self):
+        self.assertIn("1 pages couldn't be read", self.scan("<h1>Join LinkedIn</h1>")[1])
+        self.assertEqual(self.scan(card(11), "")[1], "")  # later it is just the end of the list
 
 
 if __name__ == "__main__":

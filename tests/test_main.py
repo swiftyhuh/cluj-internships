@@ -112,6 +112,12 @@ class Scan(unittest.TestCase):
         self.assertEqual(len(browsers), 2)
         self.assertEqual(sorted(c.kwargs.get("logins", True) for c in opened.call_args_list), [False, False, True])
 
+    def test_waits_as_long_as_a_site_asks_but_not_after_the_last_try(self):
+        busy = mock.Mock(ok=False, status_code=429, headers={"Retry-After": "45"})
+        with mock.patch.object(fetch._http, "get", return_value=busy), mock.patch.object(fetch.time, "sleep") as sleep, mock.patch("builtins.print"):
+            self.assertIsNone(fetch.get_json("https://x.y", delay=0))
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [45, 45])
+
     def test_helpers_share_one_pace(self):  # freehire counts all our requests together
         starts, turn = [], threading.Lock()
 

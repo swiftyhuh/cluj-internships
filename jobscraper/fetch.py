@@ -63,6 +63,7 @@ def _get(url: str, params: dict | None, delay: float, tries: int, turn=None):
     for attempt in range(tries):
         with turn or contextlib.nullcontext():
             _pause(delay)
+        asked = ""  # how many seconds the site wants us to wait
         try:
             r = _http.get(url, params=params, timeout=30)
         except requests.RequestException as e:
@@ -75,7 +76,9 @@ def _get(url: str, params: dict | None, delay: float, tries: int, turn=None):
                 return None
             if r.status_code not in RETRY_STATUS:
                 break
-        time.sleep(10 * (attempt + 1))
+            asked = r.headers.get("Retry-After", "")
+        if attempt + 1 < tries:
+            time.sleep(max(10 * (attempt + 1), min(int(asked), 120) if asked.isdigit() else 0))
     unread.pages += 1
     return None
 
@@ -105,13 +108,6 @@ class Browser:
         if self._ctx:
             self._ctx.close()
         self._pw.stop()
-
-    def show(self) -> None:
-        """Use a visible window from here on (one profile can only be open once, so restart it)."""
-        if self.headless and self._ctx:
-            self._ctx.close()
-            self._ctx = None
-        self.headless = False
 
     def _context(self):
         if not self._ctx:  # not before a page needs it: freehire alone runs without Chrome

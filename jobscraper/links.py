@@ -14,13 +14,13 @@ from .fetch import UA, get_json
 from .sources.companies import _soup
 from .sources.freehire import API
 
-# LinkedIn: its pages are limited to protect the account. The others limit us or show a human check to programs (jobgether: to Chrome run by a program, not to you).
+# LinkedIn refuses after a few pages. The others limit us or show a human check to programs (jobgether: to Chrome run by a program, not to you).
 SKIP = re.compile(r"(?:^|\.)(?:linkedin\.com|juniors\.ro|indeed\.com|himalayas\.app|devglobaljobs\.com|startup\.jobs|ubbcluj\.ro|jobgether\.com)$")
 THING = r"\b(?:job|position|posting|vacancy|role|offer|opening|listing|anuntul|jobul|pozitia|postul)\b"
 CLOSED = re.compile(
     rf"(?<!until the )(?<!until this )(?<!until ){THING}(?:(?!until\b)[^.!?]){{0,40}}\b(?:no longer (?:available|active|accepting|open|exists?|listed)|has (?:already )?(?:expired|been (?:filled|closed|removed))"
     r"|(?:is|was) (?:now )?(?:closed|expired|filled|not available(?! for\b)|unavailable|removed)|not found|a expirat|nu mai (?:este|e) )"
-    r"|no longer accepting applications|not allowed to be viewed|(?:couldn.?t|could not|can.?t) find (?:this|the|that) (?:job|page|position)"
+    r"|no longer accepting applications(?! from\b)|(?<!until )applications are (?:now )?closed|not allowed to be viewed|(?:couldn.?t|could not|can.?t) find (?:this|the|that) (?:job|page|position)"
     r"|page not found")
 
 

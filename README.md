@@ -55,7 +55,8 @@ Press `?` on the website for all keys.
 
 In `jobscraper/config.py`:
 
-- `LINKEDIN`: off. LinkedIn forbids automated browsing and can restrict or close your account, so turning it on is at your own risk.
+- `LINKEDIN`: off. On, it reads the newest jobs in Cluj from the pages LinkedIn shows without an account, three a day. LinkedIn forbids that too,
+  so turning it on is at your own risk.
 - `BESTJOBS`: off. Its terms forbid reading it with a program, so this is at your own risk too.
 
 ## Your data

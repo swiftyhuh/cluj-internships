@@ -23,7 +23,7 @@ If `work/` exists, it holds the plans. Work on one session at a time, from its `
 - Scans save every job they read; `classify.py` decides at display time. Keep it that way: a wrong filter must never lose a job.
 - Test on a temporary database, never on a `jobs.db` that someone uses.
 - Never solve or click human checks. The person does that with `--show`.
-- Keep the pauses between requests to one site. LinkedIn and BestJobs stay off by default, and LinkedIn's limits stay as they are.
+- Keep the pauses between requests to one site. LinkedIn and BestJobs stay off by default. LinkedIn is read without an account and at most three pages a day; never sign in for it.
 - Whatever is left out must be visible in "Left out" with a true reason, and what a posting doesn't state never removes it.
 - A page that failed to load must not look like the end of a list (`unread` in `fetch.py`).
 - No personal data in the repo: no `jobs.db`, no browser profile, no names, no applications.

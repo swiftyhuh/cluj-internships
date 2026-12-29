@@ -5,7 +5,7 @@ import threading
 from collections.abc import Iterator
 
 from .. import config
-from ..classify import EU, is_internship
+from ..classify import CLUJ, EU, is_internship, norm
 from ..fetch import get_json, side_by_side, unread
 from ..model import Job, Source
 from .remote_boards import _day, _plain
@@ -50,6 +50,8 @@ def _query(params: dict, splits: tuple = ("source", "category")) -> dict[str, di
         data = _ask(SEARCH, {**params, "limit": PAGE, **({"offset": offset} if offset else {})})
         if not data:
             return rows
+        if ignored := data["meta"].get("ignored_params"):  # a filter was renamed: it would send all its 9 million jobs
+            raise RuntimeError(f"freehire no longer knows {ignored}")
         total = data["meta"]["total"]
         if total > PAGE and splits:
             parts = [{**params, **part} for part in _parts(params, splits[0])]
@@ -106,17 +108,19 @@ def fetch(_browser, _have) -> Iterator[Job]:
         for j in rows.values():
             if j["public_slug"] in seen:
                 continue
-            e = j.get("enrichment") or {}
+            e, where, cities = j.get("enrichment") or {}, j.get("location", ""), j.get("cities")
+            if "Cluj-Napoca" in (cities or []) and not CLUJ.search(norm(where)):  # one job stands for its copies in other cities
+                where = f"{where}; Cluj-Napoca".removeprefix("; ")
             job = Job(
                 source="freehire", id=j["public_slug"],
                 url=j.get("apply_url") or f"https://freehire.me/jobs/{j['public_slug']}",  # forwards to the real posting
-                title=j["title"], company=j.get("company", ""), location=j.get("location", ""),
+                title=j["title"], company=j.get("company", ""), location=where,
                 mode=MODE.get(j.get("work_mode"), ""), time=_time(j),
                 level="internship" if "intern" in (e.get("seniority"), j.get("experience_level"))
                 or e.get("employment_type") == "internship" else "",
                 region=_region(j),
                 posted=_day(j.get("posted_at")), description=_plain(j.get("description")),
-                deadline=_day(j.get("application_deadline")), copies=str((j.get("reality") or {}).get("mass_posting_count") or ""),
+                deadline=_day(j.get("application_deadline")), copies="1" if cities else str((j.get("reality") or {}).get("mass_posting_count") or ""),  # with its cities known, no need to guess
             )
             if params not in by_word or is_internship(job):
                 seen.add(job.id)

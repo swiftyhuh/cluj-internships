@@ -18,12 +18,13 @@ def rx(pattern: str) -> re.Pattern:
 
 
 INTERN = rx(r"\b(interns?|internships?|interships?|stagiar\w*|stagi[ui]|practica|practicant\w*|trainee\w*|working student|werkstudent\w*"
-            r"|summer student|co-?op|apprentice\w*|student (?:job|program\w*|position|worker|assistant)|studentische\w*"
+            r"|summer (?:student|analyst)|student researcher|industrial placement|placement (?:year|student)|year in industry|co-?op|apprentice\w*|student (?:job|program\w*|position|worker|assistant)|studentische\w*"
             r"|academy|bootcamp|pre-?employment"  # company academies / training programs
             # other languages: FR/NL stage(-iaire), alternance, DE Praktikum, ES practicas/practicante/becario,
             # PT estagio/estagiario, IT tirocinio, PL staz/stazysta
             r"|stage|stagiaire|stagiair|alternance|praktik\w*|practicas|practicante|becari[oa]|estagi\w*|tirocin\w*"
-            r"|stagista|staz\w*|apprentie?|pasant\w*)\b")
+            # HU gyakornok, TR stajyer, FR PFE (the project that ends a degree)
+            r"|stagista|staz\w*|apprentie?|pasant\w*|gyakornok\w*|stajyer\w*|pfe)\b")
 NOT_INTERN = rx(r"\b(senior|sr|lead|principal|staff|manager|head|director|architect|coordinator|mentor|recruiter)\b"
                 r"(?!.* intern(?:ship)?\b(?! program))"  # "Cloud Architect Internship" is one, "Internship Manager" isn't
                 r"|graduate (?:program|programme|scheme)")  # graduate programs need a finished degree
@@ -128,7 +129,9 @@ LANG_REQ = [
     rx(rf"\blimba (?:\w+ )?({_L})"),
 ]
 # "German is a plus", "no German required": nice to have, or not needed at all
-OPTIONAL = rx(r"^[^.;,]{0,25}\b(?:plus|nice[- ]to[- ]have|advantage|asset|bonus|optional|not (?:required|needed|necessary|mandatory)|preferred|desirable|avantaj)\b")
+OPTIONAL = rx(r"^[^.;,]{0,25}\b(?:plus|nice[- ]to[- ]have|advantage|asset|bonus|optional|not (?:required|needed|necessary|mandatory)|preferred|desirable|helpful|beneficial|avantaj)")
+# "Spanish, French, or Russian is a plus" is about all of them; "fluent German, French is a plus" isn't
+MORE_LANGS = rx(rf"^(?:, ?(?:{_L}))*,? (?:or|and) (?:{_L})\b")
 NOT_NEEDED = rx(r"\bno (?:\w+ ){0,2}$")
 # Common short words per language, to tell which language a posting is written in.
 STOPWORDS = {
@@ -189,8 +192,9 @@ ELSEWHERE = "it's not in Cluj or remote"
 HYBRID = rx(r"\bhybrid\b(?! (?:multi-?)?cloud)|\bhibrid\b")
 REMOTE = rx(r"\bremote\b|work from home|\bwfh\b|de acasa|la distanta|telemunca")
 PART = rx(r"part[- ]time|half[- ]time|\b(?:16|20|24|25|30) ?(?:h|hours|ore)(?:/| per | pe |\b)|norma (?:redusa|partiala)"
+          r"|\b\d\d? ?(?:-|to) ?(?:\d|[12]\d|30) ?(?:h|hrs|hours) ?(?:/|per|a) ?week|\b(?:5|10|15|20)\+? ?(?:h|hrs|hours) ?(?:/|per|a) ?week"
           r"|program redus|\b[46] ?(?:ore|hours)(?:/| per | pe )(?:zi|day)")
-FULL = rx(r"full[- ]time|\b40 ?(?:h|hours|ore)\b|norma intreaga|\b8 ?(?:ore|hours)(?:/| per | pe )(?:zi|day)")
+FULL = rx(r"full[- ]time|\b40 ?(?:- ?\d\d ?)?(?:h|hours|ore)\b|norma intreaga|\b8 ?(?:ore|hours)(?:/| per | pe )(?:zi|day)")
 
 
 def is_internship(job: Job) -> bool:
@@ -259,7 +263,7 @@ def work_time(job: Job) -> str:
 def other_languages(job: Job) -> list[str]:
     text = norm(f"{job.title} {job.description}")
     hits = {m.group(1) for r in LANG_REQ for m in r.finditer(text)
-            if not OPTIONAL.search(text[m.end(1):m.end(1) + 60]) and not NOT_NEEDED.search(text[:m.start(1)][-40:])}
+            if not OPTIONAL.search(MORE_LANGS.sub("", text[m.end(1):m.end(1) + 120])[:60]) and not NOT_NEEDED.search(text[:m.start(1)][-40:])}
     hits |= {m.group(0) for m in re.finditer(rf"\b(?:{_L})\b", norm(job.title))}
     names = {name for name, pat in LANGS.items() for h in hits if re.fullmatch(pat, h)}
     written_in = posting_language(norm(job.description))
@@ -324,6 +328,14 @@ def asks_fee(job: Job) -> bool:
 def words(name: str) -> str:
     """'Acme, Inc.' -> 'acme inc'"""
     return " ".join(re.findall(r"\w+", norm(name)))
+
+
+LEGAL = rx(r"(?: (?:srl|sa|inc|llc|ltd|limited|gmbh|ag|bv|plc|corp|corporation|group|technologies|romania))+$")
+
+
+def same_job(title: str, company: str) -> tuple[str, str]:
+    """Equal for one job written in two ways: "Bosch Group" and "Bosch Romania", "Intern - Java" and "Intern (Java)"."""
+    return " ".join(re.findall(r"[\w+#]+", norm(title))), LEGAL.sub("", words(company))
 
 
 def hidden(company: str, names: list[str]) -> bool:

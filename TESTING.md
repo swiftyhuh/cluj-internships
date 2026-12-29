@@ -30,6 +30,6 @@ Keep the terminal open: closing it stops the website. Next time, only step 2.
 
 ## Good to know
 - Never send anyone `jobs.db` or `.browser-profile`: they hold your applications and your logins.
-- LinkedIn is off. Leave it off: LinkedIn can restrict accounts that use tools like this.
+- LinkedIn is off. freehire already brings many of its jobs.
 - Some job sites don't like being read automatically. Don't scan more than once or twice a day.
 - To remove it: turn off "Scan every day" in Settings, press Save, then delete the folder.

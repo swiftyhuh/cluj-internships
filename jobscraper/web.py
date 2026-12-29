@@ -17,7 +17,7 @@ from threading import Lock
 from urllib.parse import unquote
 
 from . import classify, config, db, schedule, settings
-from .classify import HIDDEN, JUNIOR, UNPAID, describe, drop_reason, hidden, norm, worth_a_look
+from .classify import HIDDEN, JUNIOR, UNPAID, describe, drop_reason, hidden, norm, same_job, worth_a_look
 from .model import Job
 from .sources import SOURCES
 
@@ -103,7 +103,8 @@ def build_rows(rows: list[dict], tracked: list[dict]) -> list[dict]:
     for r in tracked + rest:
         # on-site in two cities is two jobs; so are two without a company's name
         here = r["mode"] == "remote" or r["place"] in ("Cluj-Napoca", "Not stated") or r["no_city"] or r["many_cities"]
-        key = (norm(r["title"]), norm(r["company"]) or r["key"], "" if here else norm(r["location"] or r["region"]))
+        title, company = same_job(r["title"], r["company"])
+        key = (title, company or r["key"], "" if here else norm(r["location"] or r["region"]))
         m = merged.get(key)
         if m and r.get("tracked"):  # two tracked applications never merge into one
             key, m = (*key, r["key"]), None

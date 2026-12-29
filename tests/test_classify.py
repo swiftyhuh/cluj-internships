@@ -83,6 +83,21 @@ class Classify(unittest.TestCase):
         self.assertNotEqual(why("Junior Java Developer", location="Berlin"), JUNIOR)
         self.assertEqual(why("Junior Java Developer", description="This position is unpaid."), UNPAID)
 
+    def test_a_list_of_optional_languages(self):
+        for text, langs in (("Knowledge of Spanish, French, or Russian is preferred but not required.", []), ("Good Dutch is helpful, but not required.", []),
+                            ("Fluent German, French is a plus.", ["German"]), ("Fluent German required, French or Italian is a plus.", ["German"]),
+                            ("Fluent German and French.", ["German"])):
+            self.assertEqual(classify(job("Java Intern", description=text))["langs"], langs, text)
+
+    def test_hours_in_a_range(self):
+        for text, hours in (("10-15 hours per week", "part-time"), ("5 to 10 hours a week", "part-time"), ("20+ hours per week", "part-time"),
+                            ("40-42 hours per week", "full-time"), ("3-6 months, 2-3 hours of meetings", "unknown")):
+            self.assertEqual(classify(job("Java Intern", description=text))["time"], hours, text)
+
+    def test_internships_by_other_names(self):
+        for title in ("Student Researcher, Machine Learning", "Software Engineering Industrial Placement", "Szoftverfejleszto gyakornok", "PFE 27 - Virtual ECU software"):
+            self.assertNotIn("title", drop_reason(job(title)), title)
+
     def test_ui_ux_is_frontend(self):
         self.assertEqual(classify(job("Working Student UI/UX Design for Connected Services"))["areas"], ["Frontend"])
 

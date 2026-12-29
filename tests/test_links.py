@@ -24,6 +24,10 @@ class Links(unittest.TestCase):
         self.assertFalse(links.lost("https://a.b/jobs/search?gh_jid=809", "https://a.b/careers/listing/intern/809"))
         self.assertTrue(links.lost("https://a.b/jobs/search?gh_jid=809", "https://a.b/jobs"))
 
+    def test_applications_are_closed(self):
+        self.assertTrue(links.says_closed("Java Intern. Applications are now closed."))
+        self.assertFalse(links.says_closed("You can apply until applications are closed."))
+
     def test_never_opens_linkedin_even_behind_a_forwarding_link(self):
         answer = mock.Mock(is_redirect=True, headers={"location": "https://www.linkedin.com/jobs/view/1"})
         con, browser = db.connect(":memory:"), mock.Mock()
