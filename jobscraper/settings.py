@@ -12,11 +12,12 @@ CHOICES = {
     "skills": list(TECH),         # jobs you can take that ask for two of them come first
     "hours": ["", "part-time", "full-time"],
     "unpaid": [False, True],
+    "junior": [False, True],      # junior and graduate jobs besides internships
     "motion": [True, False],      # slides, blur and fades on the website
     "quick": [1, 2, 4, 8],        # freehire scans a day, the main one included; it needs about 2 hours to see a new job itself
 }
 DEFAULTS = {
-    "places": CHOICES["places"], "areas": [], "langs": [], "hours": "", "unpaid": False, "skills": [],
+    "places": CHOICES["places"], "areas": [], "langs": [], "hours": "", "unpaid": False, "junior": False, "skills": [],
     "hidden": [],                 # companies never shown: words in their names
     "scan_at": "", "quick": 1,    # "13:00"; "" = no automatic scans
     "motion": True,

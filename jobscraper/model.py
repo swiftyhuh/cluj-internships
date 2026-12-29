@@ -1,3 +1,4 @@
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 
@@ -22,3 +23,13 @@ class Job:
     @property
     def key(self) -> str:
         return f"{self.source}:{self.id}"
+
+
+@dataclass(frozen=True)
+class Source:
+    """One site we read, and what a scan must know about it. Each file in sources/ lists its own in SOURCES."""
+    read: Callable[..., Iterable[Job]]  # (browser, have_details) -> its jobs, as a list or one by one
+    via: str = "logins"    # Chrome with your logins, one page at a time; "guest": Chrome without them, several sites at once; "http": no browser
+    partial: bool = False  # it doesn't list every open job, so one it no longer returns isn't necessarily closed
+    hours_apart: int = 0   # never read it again sooner than this
+    more: Callable[..., Iterable[Job]] | None = None  # (browser, jobs found) -> a second look, at the end of a whole scan

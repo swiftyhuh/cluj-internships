@@ -3,7 +3,7 @@
 Finds computer science internships in Cluj-Napoca (on-site, hybrid or remote) and remote ones anywhere, and keeps track of
 your applications. Everything runs on your own computer: the scan, the website and your data.
 
-- Reads job sites (freehire, eJobs, Hipo, BestJobs, juniors.ro, Himalayas and others), the announcements of UBB's Faculty of
+- Reads job sites (freehire, eJobs, Hipo, juniors.ro, Himalayas and others), the announcements of UBB's Faculty of
   Mathematics and Computer Science, and the careers pages of Cluj software companies.
 - Removes duplicates, checks that jobs are still open, and says who can apply, the hours, the pay and the languages.
 - Shows what it left out and why, so you can check.
@@ -26,8 +26,8 @@ You need Linux, [uv](https://docs.astral.sh/uv/) and Google Chrome (`google-chro
 `./internships` also opens the website, and `./internships --scan` scans at the same time. To run it from any folder:
 `ln -s "$PWD/internships" ~/.local/bin/`.
 
-Indeed asks you to prove you're human. Run `uv run python -m jobscraper --show indeed` and tick the box yourself; without
-that it is skipped.
+Indeed sometimes asks you to prove you're human. The website then shows a warning: run `uv run python -m jobscraper --show indeed`
+and tick the box yourself.
 
 ## Settings
 
@@ -36,6 +36,7 @@ On the website's Settings tab (it opens by itself the first time):
 - Where, which fields, which languages, which hours, paid or not. What doesn't fit moves to "Left out", with the reason.
 - Your skills: jobs you can apply to that ask for at least two of them come first. Start your note on a job with ★
   to give it a star.
+- Junior and graduate jobs too, if you want them. Off at first.
 - Animations, on or off.
 - Companies you never want to see. These are the only jobs hidden without a trace.
 - Automatic scans: when the main one starts, and how many times a day to look for new jobs on freehire. They need systemd,
@@ -47,7 +48,7 @@ behind "more to check first" (key M).
 
 Nearly the same job posted several times by one company takes one row: "and 3 more like it" (key X) shows the others.
 
-"Scan now", at the bottom of the list, reads every site: about 20 minutes, and you can go on using the page.
+"Scan now", at the bottom of the list, reads every site: about 6 minutes, and you can go on using the page.
 
 Filters are the underlined words above the list. To keep some for later, press "Save these filters": they get a name and a key (7, 8, 9, 0).
 Press `?` on the website for all keys.
@@ -55,6 +56,7 @@ Press `?` on the website for all keys.
 In `jobscraper/config.py`:
 
 - `LINKEDIN`: off. LinkedIn forbids automated browsing and can restrict or close your account, so turning it on is at your own risk.
+- `BESTJOBS`: off. Its terms forbid reading it with a program, so this is at your own risk too.
 
 ## Your data
 

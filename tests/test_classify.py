@@ -1,6 +1,6 @@
 import unittest
 
-from jobscraper.classify import classify, drop_reason, hidden, pay_on_page, worth_a_look
+from jobscraper.classify import JUNIOR, UNPAID, classify, drop_reason, hidden, pay_on_page, worth_a_look
 from jobscraper.model import Job
 from jobscraper.sources.freehire import _region
 
@@ -72,6 +72,19 @@ class Classify(unittest.TestCase):
         j = job("Python Intern", company="ACME Technology Center Ltd")
         self.assertEqual(drop_reason(j), "")
         self.assertEqual([hidden(j.company, [n]) for n in ("acme", "technology center", "acm")], [True, True, False])
+
+    def test_junior_jobs_are_set_apart_from_internships(self):
+        why = lambda title, **kw: drop_reason(job(title, **kw))
+        for title in ("Junior Software Developer", "Graduate Software Engineer", "Python Developer (Entry-level)", "Programator junior"):
+            self.assertEqual(why(title), JUNIOR, title)
+        for title in ("Junior Site Engineer", "Junior Financial Analyst", "Graduate Recruitment Analyst", "Senior Java Developer", "Junior Team Lead Java"):
+            self.assertNotIn(why(title), ("", JUNIOR), title)
+        self.assertEqual(why("Junior Java Intern"), "")
+        self.assertNotEqual(why("Junior Java Developer", location="Berlin"), JUNIOR)
+        self.assertEqual(why("Junior Java Developer", description="This position is unpaid."), UNPAID)
+
+    def test_ui_ux_is_frontend(self):
+        self.assertEqual(classify(job("Working Student UI/UX Design for Connected Services"))["areas"], ["Frontend"])
 
     def test_unpaid_dropped(self):
         self.assertIsNone(classify(job("Unpaid Software Internship")))

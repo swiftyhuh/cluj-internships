@@ -52,10 +52,22 @@ class Freehire(unittest.TestCase):
             hits = [j for j in found if pick(j, params)]
             if url.endswith("/facets"):
                 return {"data": {"facets": {f: Counter(j[f] for j in hits if j[f]) for f in ("source", "category")}}}
-            self.assertEqual(params["offset"], 0, "never past the first page")
+            self.assertNotIn("offset", params, "never past the first page, and freehire answers slower when asked for one")
             return {"data": hits[:100], "meta": {"total": len(hits)}}
         with mock.patch.object(freehire, "get_json", api):
             self.assertEqual(len(freehire._query({})), 240)
+
+    def test_slower_where_freehire_allows_less(self):
+        pauses = {}
+
+        def api(url, params, delay, turn):
+            pauses["offset" in params, "company_slug" in params] = delay
+            return {"data": {"facets": {}}} if url.endswith("/facets") else {"data": [JOB], "meta": {"total": 150}}
+        with mock.patch.object(freehire, "get_json", api), mock.patch.object(freehire, "unread", mock.Mock(pages=0)), mock.patch("builtins.print"):
+            freehire._query({}), freehire._query({"company_slug": "stripe"})
+        for (offset, company), delay in pauses.items():
+            self.assertGreaterEqual(delay, 0.5 if offset or company else 0.2, (offset, company))  # seconds: 2 and 5 a second
+        self.assertEqual(len(pauses), 4)
 
     def test_missing_jobs_make_the_scan_incomplete(self):
         def api(url, params, **_):  # the same page again and again

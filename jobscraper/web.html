@@ -248,15 +248,16 @@ const values = (j, k) => k === "time" && j.time === "full/part-time" ? ["part-ti
 const GENERAL = "Software (general)";  // the title only says software, not which field
 // Your answers on the Settings tab: a job must pass all of them to be "For me". What a job doesn't state never removes it.
 // Each: the test, why a job that fails it is left out, and its heading in the Left out tab.
-const UNPAID = "it's unpaid", RULES = [
+const UNPAID = "it's unpaid", JUNIOR = "it's a junior job, not an internship", RULES = [
   [j => settings.unpaid || j.left_out !== UNPAID, UNPAID, "Unpaid"],
+  [j => settings.junior || j.left_out !== JUNIOR, JUNIOR, "Junior jobs"],
   [j => spots(j).some(p => settings.places.includes(p)), "it's not in a place you picked", "Not in a place you picked"],
   [j => !settings.areas.length || j.areas.every(a => a === GENERAL) || j.areas.some(a => settings.areas.includes(a)), "it's not in a field you picked", "Not in a field you picked"],
   [j => !j.langs.length, "it asks for a language you don't speak", "Needs another language"],
   [j => !settings.hours || j.time === "unknown" || values(j, "time").includes(settings.hours), "it doesn't have the hours you picked", "Not the hours you picked"],
 ];
 // Why nobody here would want it, whatever the answers. The scan checks for pay before the field and the place.
-const never = j => j.left_out !== UNPAID ? j.left_out || "" : !j.areas.length ? "it doesn't look like CS" : !spots(j).length ? "it's not in Cluj or remote" : "";
+const never = j => ![UNPAID, JUNIOR].includes(j.left_out) ? j.left_out || "" : !j.areas.length ? "it doesn't look like CS" : !spots(j).length ? "it's not in Cluj or remote" : "";
 const why = j => never(j) || RULES.find(([ok]) => !ok(j))?.[1] || "";
 const mine = j => !j.status && j.eligible !== "restricted" && !why(j);
 const fits = (j, filters) => Object.entries(filters).every(([k, v]) => k === "posted" ? j.posted && days(j.posted) <= +v : values(j, k).includes(v));
@@ -677,7 +678,8 @@ function openSetup() {
     el("h1", {}, settings.asked ? "Settings" : "What are you looking for?"),
     el("p", {className: "soft", textContent: settings.asked ? "What the lists show, and when to scan." : "Three questions; you can change the answers at any time. Jobs they remove stay in Left out, with the reason."}),
     boxes("places", "Where", "", undefined, v => PLACES[v]),
-    el("fieldset", {}, el("legend", {}, "Hours and pay"), choose("hours", HOURS_ASKED, "Hours"), el("label", {}, el("input", {type: "checkbox", name: "unpaid", checked: settings.unpaid}), " Show unpaid internships too")),
+    el("fieldset", {}, el("legend", {}, "Hours, pay and level"), choose("hours", HOURS_ASKED, "Hours"), el("label", {}, el("input", {type: "checkbox", name: "unpaid", checked: settings.unpaid}), " Show unpaid internships too"),
+      el("label", {}, el("input", {type: "checkbox", name: "junior", checked: settings.junior}), " Show junior and graduate jobs too")),
     boxes("skills", "Your skills", "  jobs that ask for two of them come first"),
     el("details", {open: settings.asked}, el("summary", {}, "Fields, languages, companies to hide, automatic scans, animations"),
       boxes("areas", "Fields", "  none ticked = all"),
@@ -692,7 +694,7 @@ function openSetup() {
   form.onsubmit = async e => {
     e.preventDefault();
     const data = new FormData(form);
-    const now = {...Object.fromEntries(["places", "areas", "langs", "skills"].map(k => [k, data.getAll(k)])), hours: data.get("hours"), unpaid: data.has("unpaid"), motion: data.has("motion"),
+    const now = {...Object.fromEntries(["places", "areas", "langs", "skills"].map(k => [k, data.getAll(k)])), hours: data.get("hours"), unpaid: data.has("unpaid"), junior: data.has("junior"), motion: data.has("motion"),
                  hidden: data.get("hidden").split("\n"), scan_at: auto.checked ? at.value : "", quick: +quick.value};
     try { await post("/api/settings", now); await load(); }
     catch (err) { problem.textContent = "Not saved: " + err.message; problem.hidden = false; return; }
@@ -1100,11 +1102,11 @@ function progress() {
 }
 function drawScan() {
   const last = scanned ? "Last scan " + new Date(scanned).toLocaleString("en-GB", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}) : "No scan yet";
-  $("#scan")?.replaceChildren(...(waiting === "loading" ? ["Loading the new jobs"] : waiting ? ["Scan done\u2003", el("button", {onclick: showNew}, "Show the new jobs")] : scan.scanning ? [progress()] : [last + "\u2003", el("button", {title: "Reads every site. Takes about 20 minutes; you can go on using the page.", onclick: scanNow}, "Scan now")]));
+  $("#scan")?.replaceChildren(...(waiting === "loading" ? ["Loading the new jobs"] : waiting ? ["Scan done\u2003", el("button", {onclick: showNew}, "Show the new jobs")] : scan.scanning ? [progress()] : [last + "\u2003", el("button", {title: "Reads every site. Takes about 6 minutes; you can go on using the page.", onclick: scanNow}, "Scan now")]));
   $("#first")?.replaceChildren(...firstScan());
 }
 const firstScan = () => scan.scanning ? [`${progress()}. The first jobs show up here in a minute or two.`]
-  : ["No internships yet. A scan reads the job sites and takes about 20 minutes. ", el("button", {onclick: scanNow}, "Scan now")];
+  : ["No internships yet. A scan reads the job sites and takes about 6 minutes, longer the first time. ", el("button", {onclick: scanNow}, "Scan now")];
 const noJobs = () => el("p", {className: "empty", id: "first"}, ...firstScan());
 async function scanNow() {
   try { await post("/api/scan", {}); }

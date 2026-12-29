@@ -1,17 +1,20 @@
 """freehire.me: open-source tech-job search engine that indexes company careers pages (ATS) and boards.
 Public API, no key needed for personal use: https://freehire.me/docs/api"""
 import math
+import threading
 from collections.abc import Iterator
 
 from .. import config
 from ..classify import EU, is_internship
-from ..fetch import get_json, unread
-from ..model import Job
+from ..fetch import get_json, side_by_side, unread
+from ..model import Job, Source
 from .remote_boards import _day, _plain
 
 API = "https://freehire.me/api/v1/jobs"
 SEARCH = "https://freehire.me/api/v1/agent/jobs/search"  # as /jobs/search, with the whole text of each job
 PAGE = 100
+AT_ONCE = 4  # requests on their way
+TURN = threading.Lock()
 MODE = {"remote": "remote", "hybrid": "hybrid", "onsite": "on-site"}
 TIME = {"full_time": "full-time", "part_time": "part-time"}
 REGION = {"global": "Worldwide", "eu": "Europe", "uk": "UK", "north_america": "North America", "latam": "Latin America",
@@ -34,18 +37,24 @@ def _time(j: dict) -> str:
     return TIME.get((j.get("enrichment") or {}).get("employment_type"), "")
 
 
+def _ask(url: str, params: dict):
+    """freehire allows 300 requests a minute, but only 2 a second of those that skip results or name companies."""
+    return get_json(url, params, delay=0.5 if "offset" in params or "company_slug" in params else 0.2, turn=TURN)
+
+
 def _query(params: dict, splits: tuple = ("source", "category")) -> dict[str, dict]:
     """Every job of a search, by id. Past the first page freehire can repeat some jobs and skip others, whatever the order,
     so a longer search is split into parts of one page: by the site a job came from, then by category."""
     rows, offset, total = {}, 0, 1
     while offset < total:
-        data = get_json(SEARCH, {**params, "limit": PAGE, "offset": offset}, delay=0.3)
+        data = _ask(SEARCH, {**params, "limit": PAGE, **({"offset": offset} if offset else {})})
         if not data:
             return rows
         total = data["meta"]["total"]
         if total > PAGE and splits:
-            for part in _parts(params, splits[0]):
-                rows |= _query({**params, **part}, splits[1:])
+            parts = [{**params, **part} for part in _parts(params, splits[0])]
+            for found in side_by_side(lambda p: _query(p, splits[1:]), parts, AT_ONCE if len(splits) == 2 else 1):
+                rows |= found
             return rows
         rows |= {j["public_slug"]: j for j in data["data"]}
         offset += PAGE
@@ -57,7 +66,7 @@ def _query(params: dict, splits: tuple = ("source", "category")) -> dict[str, di
 
 def _parts(params: dict, facet: str) -> list[dict]:
     """Filters that cut a search into parts: small values together while they fit on a page, and the jobs without a value."""
-    found = get_json(f"{API}/facets", params, delay=0.3)
+    found = _ask(f"{API}/facets", params)
     counts = found["data"]["facets"].get(facet, {}) if found else {}
     parts, room = [], 0
     for value, count in sorted(counts.items(), key=lambda c: c[1]):
@@ -112,3 +121,6 @@ def fetch(_browser, _have) -> Iterator[Job]:
             if params not in by_word or is_internship(job):
                 seen.add(job.id)
                 yield job
+
+
+SOURCES = {"freehire": Source(fetch, via="http")}

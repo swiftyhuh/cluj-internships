@@ -90,6 +90,7 @@ class Settings(Site):
         form.locator("input[value=German]").check()
         form.locator("select[name=hours]").select_option("part-time")
         form.locator("input[name=unpaid]").check()
+        form.locator("input[name=junior]").check()
         form.locator("input[value=Python]").check()
         form.locator("textarea[name=hidden]").fill("globex")
         form.get_by_label("Scan every day").check()
@@ -110,6 +111,7 @@ class Settings(Site):
         self.assertEqual([ticked(n) for n in ("areas", "langs", "skills")], [["Backend"], ["German"], ["Python"]])
         expect(form.locator("select[name=hours]")).to_have_value("part-time")
         expect(form.locator("input[name=unpaid]")).to_be_checked()
+        expect(form.locator("input[name=junior]")).to_be_checked()
         expect(form.locator("textarea[name=hidden]")).to_have_value("globex")
         expect(form.get_by_label("Scan every day")).to_be_checked()
         expect(form.locator("input[name=scan_at]")).to_have_value("07:30")
@@ -148,7 +150,7 @@ class Keys(Site):
                 page.keyboard.press(key)
 
         def stored():
-            return {job.title: "deleted" if t["deleted"] else t["status"] for job, _, t in db.tracked_jobs(self.con)}
+            return {r["title"]: "deleted" if r["deleted"] else r["status"] for r in db.tracked_rows(self.con)}
 
         expect(selected).to_have_text("Java Intern A")
         page.keyboard.press("ArrowDown")
@@ -381,7 +383,7 @@ class Lists(Site):
         page.keyboard.type(" 2027")
         with page.expect_response("**/api/save"):
             page.keyboard.press("Enter")
-        self.assertEqual(db.tracked_jobs(self.con)[0][2]["edits"]["title"], "Java Intern 2027")
+        self.assertEqual(db.yours(db.tracked_rows(self.con)[0])["edits"]["title"], "Java Intern 2027")
 
     def test_a_job_added_by_hand_is_the_open_one_and_filters_do_not_hide_it(self):
         self.job("Java Intern", mode="remote")
@@ -567,7 +569,7 @@ class Rough(Site):
             notes.press("Escape")
 
     def mine(self):
-        return [(t["status"], t["notes"]) for _, _, t in db.tracked_jobs(self.con)]
+        return [(r["status"], r["notes"]) for r in db.tracked_rows(self.con)]
 
     def test_a_second_window_keeps_the_note(self):
         self.answered()

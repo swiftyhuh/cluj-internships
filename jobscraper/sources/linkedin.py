@@ -1,8 +1,7 @@
 """LinkedIn job search, logged in with your own account. Off unless LINKEDIN is True in config.py.
 
 The account is what's at risk, so this stays small: a fixed number of pages per run with long random pauses, a visible
-Chrome, read-only searches, and a full stop at the first error, login page or security check. __main__ runs it at
-most once a day."""
+Chrome, read-only searches, a full stop at the first error, login page or security check, and at most once a day."""
 import re
 from urllib.parse import urlencode
 
@@ -10,7 +9,7 @@ from bs4 import BeautifulSoup
 
 from .. import config
 from ..classify import CLUJ, norm, worth_details
-from ..model import Job
+from ..model import Job, Source
 from .ro_boards import _ago, _mode
 
 CARD = "[componentkey^='job-card-component-ref-']"
@@ -93,3 +92,6 @@ def fetch(browser, have_details):
         print(f"    ! linkedin: stopped at {browser.last_url.split('?')[0]} (HTTP {browser.last_status}). Open LinkedIn"
               " yourself and check for a warning; if you're logged out, run `uv run python -m jobscraper login`.")
         raise
+
+
+SOURCES = {"linkedin": Source(fetch, partial=True, hours_apart=20)}

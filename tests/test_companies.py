@@ -30,7 +30,7 @@ class FakeBrowser:
 class Companies(unittest.TestCase):
     def test_takes_job_links_and_opens_only_internships(self):
         browser = FakeBrowser({"job": LIST, "java": "<p>Write Java.</p>", "web": "<p>Our Cluj office.</p><footer>x</footer>"})
-        jobs = {j.url.rsplit("/", 1)[-1]: j for j in companies.SOURCES["yonder"](browser, lambda key: False)}
+        jobs = {j.url.rsplit("/", 1)[-1]: j for j in companies.SOURCES["yonder"].read(browser, lambda key: False)}
         self.assertEqual(sorted(jobs), ["java", "php", "web"])  # not the menu, the dead link, last year's or Facebook
         self.assertEqual(browser.opened, ["job", "java", "web", "gone"])
         self.assertEqual((jobs["java"].title, jobs["java"].company), ("Java Internship", "Yonder"))
@@ -38,17 +38,17 @@ class Companies(unittest.TestCase):
 
     def test_page_that_doesnt_open_is_an_error_not_zero_jobs(self):
         with self.assertRaises(RuntimeError):
-            companies.SOURCES["yonder"](FakeBrowser({}), lambda key: False)
+            companies.SOURCES["yonder"].read(FakeBrowser({}), lambda key: False)
 
     def test_internship_already_on_a_page_is_shown_on_the_first_look(self):  # Zynk, Dec 2026
-        look = lambda html: [j.title for j in companies.SOURCES["zynk"](FakeBrowser({"careers": html}), lambda key: False) if classify(j)]
+        look = lambda html: [j.title for j in companies.SOURCES["zynk"].read(FakeBrowser({"careers": html}), lambda key: False) if classify(j)]
         self.assertEqual(look("<p>Paid Internship (3 months)</p>"), ["Software internship page, check if it's open"])
         self.assertEqual(look("<p>I started here as an intern.</p>"), [])
 
     def test_watched_page_is_read_without_its_cookie_banner(self):
         html = ("<body class='cookies-on'><div class='cmplz-banner'><p>We use cookies</p><b>Accept</b></div><h1>Careers</h1><p class='sticky-box'>Mail us</p><p>Paid internship</p>"
                 "<div id='cookie-wrap'>More about the internship</div></body>")
-        text = companies.SOURCES["zynk"](FakeBrowser({"careers": html}), lambda key: False)[1].description
+        text = companies.SOURCES["zynk"].read(FakeBrowser({"careers": html}), lambda key: False)[1].description
         self.assertEqual(text, "Careers\nMail us\nPaid internship\nMore about the internship")
 
     def test_watched_page_is_news_only_when_its_internship_text_changes(self):
@@ -57,9 +57,9 @@ class Companies(unittest.TestCase):
 
         def scan(html):
             """Titles the website would show after this scan."""
-            for job in companies.SOURCES["softech"](FakeBrowser({"": html}), lambda key: db.has_description(con, key)):
+            for job in companies.SOURCES["softech"].read(FakeBrowser({"": html}), lambda key: db.has_description(con, key)):
                 db.upsert(con, job, "2026-12-23")
-            return [j.title for j, _ in db.open_jobs(con, "") if classify(j)]
+            return [j.title for j in map(db.job, db.each_open_row(con, "")) if classify(j)]
         first = "<h1>Software careers</h1><p>We love interns.</p><p>Scale-up stage</p>"
         self.assertEqual(scan(first), [])
         self.assertEqual(scan(first.replace("Scale-up stage", "Free coffee")), [])

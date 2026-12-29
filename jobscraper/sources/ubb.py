@@ -7,7 +7,7 @@ from bs4 import BeautifulSoup
 
 from ..classify import UBB_NOTICE, norm
 from ..fetch import get_text
-from ..model import Job
+from ..model import Job, Source
 from .remote_boards import _plain
 
 FEED = "https://www.cs.ubbcluj.ro/anunturi/anunturi-studenti/anunturi-practica/feed/"
@@ -29,3 +29,6 @@ def fetch(_browser, _have) -> list[Job]:
                         "" if offer else UBB_NOTICE,
                         location="Cluj-Napoca", level="internship", posted=posted, description=text))
     return jobs
+
+
+SOURCES = {"ubb": Source(fetch, via="http")}

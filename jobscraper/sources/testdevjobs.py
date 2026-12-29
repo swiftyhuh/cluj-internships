@@ -5,7 +5,7 @@ from bs4 import BeautifulSoup
 
 from .. import config
 from ..fetch import get_text
-from ..model import Job
+from ..model import Job, Source
 from .ro_boards import _mode, _text, _time
 
 
@@ -35,3 +35,6 @@ def fetch(_browser, _have) -> list[Job]:
         if not cards or (cutoff and dates and max(dates) < cutoff):  # newest first: the rest is older still
             break
     return list(jobs.values())
+
+
+SOURCES = {"testdevjobs": Source(fetch, via="http")}

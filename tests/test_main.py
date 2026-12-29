@@ -1,14 +1,17 @@
 """What `internships --scan` starts. Nothing is scanned or served."""
+import contextlib
 import importlib
 import tempfile
 import threading
+import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 from jobscraper import __main__ as cli
 from jobscraper import config, db, fetch, sources
-from jobscraper.model import Job
+from jobscraper.model import Job, Source
 
 
 class Scan(unittest.TestCase):
@@ -29,11 +32,48 @@ class Scan(unittest.TestCase):
             with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
                 self.started(*argv)
 
-    def test_linkedin_only_when_turned_on(self):
-        self.assertNotIn("linkedin", sources.SOURCES)
+    def test_linkedin_and_bestjobs_only_when_turned_on(self):
         self.addCleanup(importlib.reload, sources)
-        with mock.patch.object(config, "LINKEDIN", True):
-            self.assertIn("linkedin", importlib.reload(sources).SOURCES)
+        for on in (False, True):
+            with mock.patch.object(config, "LINKEDIN", on), mock.patch.object(config, "BESTJOBS", on):
+                self.assertEqual({"linkedin", "bestjobs"} & importlib.reload(sources).SOURCES.keys(), {"linkedin", "bestjobs"} if on else set())
+
+    def test_a_site_with_a_limit_is_not_read_again_too_soon(self):
+        con, reads = db.connect(":memory:"), []
+        self.addCleanup(con.close)
+        source = Source(lambda *_: reads.append(1) or [], hours_apart=20)
+        with mock.patch.dict(cli.SOURCES, {"a": source}), mock.patch("builtins.print"):
+            for hours_ago, times in ((30, 1), (5, 2), (0, 2)):
+                cli.scan(con, None, "a", (datetime.now() - timedelta(hours=hours_ago)).isoformat())
+                self.assertEqual(len(reads), times)
+
+    def scan_with(self, targets, fake_browser=True, **sites):
+        """A whole scan of fake sites. Returns the runs it recorded: site -> (jobs saved, warning)."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(config, "DB_PATH", Path(tmp) / "jobs.db"), \
+                mock.patch.object(cli, "Browser") if fake_browser else contextlib.nullcontext(), mock.patch.object(cli.links, "check"), mock.patch.dict(cli.SOURCES, sites, clear=True), mock.patch("sys.stderr"), mock.patch("builtins.print"), \
+                mock.patch("sys.argv", ["jobscraper", *targets]), mock.patch.object(cli.fcntl, "flock"):
+            cli.main()
+            con = db.connect(str(config.DB_PATH))
+            self.addCleanup(con.close)
+            return {r["source"]: (r["saved"], r["warning"]) for r in con.execute("SELECT * FROM runs")}
+
+    def test_a_second_look_comes_last_and_belongs_to_the_same_site(self):
+        calls = []
+
+        def more(browser, found):
+            calls.append([j.id for j in found])
+            fetch.unread.pages += len(targets_warn)
+            return [Job("a", "2", "u", "Web Intern", "Acme", "Cluj-Napoca")]
+        a = Source(lambda *_: calls.append("a") or [Job("a", "1", "u", "Java Intern", "Acme", "Cluj-Napoca")], more=more)
+        b = Source(lambda *_: calls.append("b") or [])
+        targets_warn = []
+        self.assertEqual(self.scan_with([], a=a, b=b)["a"], (2, ""))
+        self.assertEqual(calls, ["a", "b", ["1"]])
+        targets_warn = [1]
+        self.assertEqual(self.scan_with([], a=a, b=b)["a"], (2, "a: 1 pages couldn't be read, some jobs may be missing until the next scan"))
+        calls.clear()
+        self.scan_with(["a"], a=a, b=b)  # alone there is nothing to wait for: two pages in a row is what brings the human check
+        self.assertEqual(calls, ["a"])
 
     def test_sites_run_side_by_side_and_one_failure_stops_nothing(self):
         both = threading.Barrier(2, timeout=5)  # opens only if the plain one and the browser one run at the same time
@@ -47,13 +87,49 @@ class Scan(unittest.TestCase):
             yield Job("ejobs", "1", "u", "Data Intern", "Beta", "Cluj-Napoca")
             raise RuntimeError("site changed")
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(config, "DB_PATH", Path(tmp) / "jobs.db"), mock.patch.object(cli, "Browser"), \
-                mock.patch.dict(cli.SOURCES, {"remotive": plain, "ejobs": paged}), mock.patch("sys.stderr"), mock.patch("builtins.print"), \
+                mock.patch.dict(cli.SOURCES, {"remotive": Source(plain, via="http"), "ejobs": Source(paged)}), mock.patch("sys.stderr"), mock.patch("builtins.print"), \
                 mock.patch("sys.argv", ["jobscraper", "remotive", "ejobs"]), mock.patch.object(cli.fcntl, "flock"):
             cli.main()
             con = db.connect(str(config.DB_PATH))
             self.addCleanup(con.close)
             self.assertEqual(sorted(j.key for j in db.scanned_jobs(con)), ["ejobs:1", "remotive:1"])
             self.assertEqual(db.scan_info(con)["warnings"], ["ejobs: failed, only 1 postings"])
+
+    def test_company_sites_are_read_several_at_once_in_browsers_without_your_logins(self):
+        together, browsers = threading.Barrier(2, timeout=5), set()  # opens only if two are read at the same time
+
+        def page(browser, have):
+            browsers.add(id(browser))
+            together.wait()
+            return []
+
+        def mine(browser, have):
+            browsers.discard(id(browser))
+            return []
+        with mock.patch.object(cli, "Browser", side_effect=lambda **kw: mock.MagicMock(**{"__enter__.return_value": mock.Mock(**kw)})) as opened:
+            runs = self.scan_with([], fake_browser=False, a=Source(page, via="guest"), b=Source(page, via="guest"), c=Source(mine))
+        self.assertEqual(runs, {"a": (0, ""), "b": (0, ""), "c": (0, "")})
+        self.assertEqual(len(browsers), 2)
+        self.assertEqual(sorted(c.kwargs.get("logins", True) for c in opened.call_args_list), [False, False, True])
+
+    def test_helpers_share_one_pace(self):  # freehire counts all our requests together
+        starts, turn = [], threading.Lock()
+
+        def get(*_, **__):
+            starts.append(time.monotonic())
+            time.sleep(0.05)
+            return mock.Mock(ok=True)
+        with mock.patch.object(fetch._http, "get", side_effect=get):
+            list(fetch.side_by_side(lambda n: fetch.get_json("https://x.y", delay=0.02, turn=turn), range(8), 4))
+        self.assertGreaterEqual(min(b - a for a, b in zip(starts, starts[1:], strict=False)), 0.019)
+
+    def test_pages_missed_by_helpers_count_for_the_site(self):
+        def work(n):
+            fetch.unread.pages += n
+            return n * 10
+        fetch.unread.pages = 1
+        self.assertEqual(list(fetch.side_by_side(work, [0, 1, 2, 0], 2)), [0, 10, 20, 0])
+        self.assertEqual(fetch.unread.pages, 4)
 
     def test_a_page_that_did_not_load_never_closes_jobs(self):
         con = db.connect(":memory:")
@@ -65,7 +141,7 @@ class Scan(unittest.TestCase):
             def source(browser, have):
                 fetch.get_json("https://x.y", delay=0)
                 return [job]
-            with mock.patch.dict(cli.SOURCES, {"remotive": source}), mock.patch.object(fetch._http, "get", return_value=answer), mock.patch("builtins.print"):
+            with mock.patch.dict(cli.SOURCES, {"remotive": Source(source)}), mock.patch.object(fetch._http, "get", return_value=answer), mock.patch("builtins.print"):
                 warning = cli.scan(con, None, "remotive", f"2026-12-{status}")
             self.assertEqual((con.execute("SELECT complete FROM runs ORDER BY rowid DESC").fetchone()[0], bool(warning)), (complete, not complete))
 

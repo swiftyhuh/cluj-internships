@@ -1,16 +1,20 @@
 import argparse
+import contextlib
 import fcntl
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
 import traceback
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 
-from . import config, db, links, web
+from . import classify, config, db, links, settings, web
 from .fetch import Browser, login, unread
-from .sources import NO_BROWSER, PARTIAL, SOURCES
+from .sources import SOURCES
 
+GUESTS = 3  # browsers that read the company sites side by side
 EXAMPLES = """examples:
   internships                                     open the website, from any folder (same as: python -m jobscraper web)
   internships --scan                              and look for what is new in the last 24 hours
@@ -23,36 +27,84 @@ EXAMPLES = """examples:
   uv run python -m jobscraper login               open the browser profile to sign in to job sites by hand"""
 
 
-def scan(con, browser, name: str, run_started: str) -> str:
-    """Read one site and save its jobs. Returns a warning, '' if all went well."""
-    print(f"[{name}]")
-    if name == "linkedin" and db.last_run(con, name) > (datetime.now() - timedelta(hours=20)).isoformat():
-        print("    linkedin: already ran today; skipped to protect your account")
-        return ""
-    usual, saved, failed = db.usual_count(con, name), 0, True
-    unread.pages = 0
-    db.record_run(con, name, run_started, 0, False)
-    try:  # sources return a list or yield jobs one by one; either way each job is saved as it comes
-        for job in SOURCES[name](browser, lambda key: db.has_description(con, key)):
+def _save(con, read, run_started: str) -> tuple[int, bool]:
+    """Save a site's jobs one by one, as they come. Returns how many, and whether reading it failed."""
+    unread.pages = saved = 0
+    try:
+        for job in read():
             db.upsert(con, job, run_started)
             con.commit()  # per job: never hold the write lock while a slow source waits on a site
             saved += 1
-        failed = False
     except Exception:  # one broken site must not stop the others; the traceback says what changed
         traceback.print_exc()
+        return saved, True
+    return saved, False
+
+
+def _warning(name: str, saved: int, failed: bool, low: bool = False) -> str:
+    if failed or low:
+        return f"{name}: {'failed' if failed else 'looks broken'}, only {saved} postings"
+    return f"{name}: {unread.pages} pages couldn't be read, some jobs may be missing until the next scan" if unread.pages else ""
+
+
+def scan(con, browser, name: str, run_started: str) -> str:
+    """Read one site and save its jobs. Returns a warning, '' if all went well."""
+    print(f"[{name}]")
+    source = SOURCES[name]
+    if source.hours_apart and db.last_run(con, name) > (datetime.now() - timedelta(hours=source.hours_apart)).isoformat():
+        print(f"    {name}: skipped, it was read less than {source.hours_apart} hours ago")
+        return ""
+    usual = db.usual_count(con, name)
+    db.record_run(con, name, run_started, 0, False)
+    saved, failed = _save(con, lambda: source.read(browser, lambda key: db.has_description(con, key)), run_started)
     # far fewer postings than usual = the site blocked us or changed, not that its jobs closed
     # (a site with a handful of jobs can halve in a day, so there only zero is suspicious)
-    least = 1 if name in PARTIAL or usual < 10 else usual / 2
-    low = not config.MAX_AGE_HOURS and usual and saved < least
-    warning = ""
-    if failed or low:
-        warning = f"{name}: {'failed' if failed else 'looks broken'}, only {saved} postings"
-    elif unread.pages and name not in PARTIAL:
-        warning = f"{name}: {unread.pages} pages couldn't be read, some jobs may be missing until the next scan"
+    least = 1 if source.partial or usual < 10 else usual / 2
+    warning = _warning(name, saved, failed, low=not config.MAX_AGE_HOURS and bool(usual) and saved < least)
     # only a scan that read everything can tell that a job is gone
-    db.record_run(con, name, run_started, saved, not (warning or config.MAX_AGE_HOURS or name in PARTIAL), warning)
+    db.record_run(con, name, run_started, saved, not (warning or config.MAX_AGE_HOURS or source.partial), warning)
     print(f"[{name}] {saved} postings saved")
     return warning
+
+
+def look_again(con, browser, name: str, run_started: str) -> str:
+    """The second look of a site that has one, added to the same run. Returns a warning, as scan does."""
+    warning = _warning(name, *_save(con, lambda: SOURCES[name].more(browser, db.found(con, name, run_started)), run_started))
+    db.record_run(con, name, run_started, len(db.found(con, name, run_started)), False, warning)
+    return warning
+
+
+def read_sites(con, browser, names: list[str], run_started: str, headless: bool, whole: bool) -> list[str]:
+    """Read different sites at the same time, never sending two requests at once to one that limits us. Returns the warnings."""
+    warnings = []
+
+    def read(sites: Iterator[str], browser) -> None:
+        own = db.connect(str(config.DB_PATH))  # a connection belongs to one thread
+        try:
+            for name in sites:
+                warnings.append(scan(own, browser, name, run_started))
+        finally:
+            own.close()
+
+    def read_as_guest(sites: Iterator[str]) -> None:
+        with Browser(headless=headless, logins=False) as guest:
+            read(sites, guest)
+
+    by_way = {way: [n for n in names if SOURCES[n].via == way] for way in ("http", "guest", "logins")}
+    waiting = iter(by_way["guest"])  # shared: each browser takes the next site
+    # daemon: Ctrl+C stops them too
+    threads = [threading.Thread(target=read, args=(iter([n]), None), daemon=True) for n in by_way["http"]]
+    threads += [threading.Thread(target=read_as_guest, args=(waiting,), daemon=True) for _ in by_way["guest"][:GUESTS]]
+    for t in threads:
+        t.start()
+    again = []
+    for name in by_way["logins"]:
+        warnings.append(scan(con, browser, name, run_started))
+        if SOURCES[name].more and whole and not warnings[-1]:  # not after a refusal, nor right after the first look
+            again.append(name)
+    for t in threads:
+        t.join()
+    return warnings + [look_again(con, browser, name, run_started) for name in again]
 
 
 def main() -> None:
@@ -93,28 +145,17 @@ def main() -> None:
     con = db.connect(str(config.DB_PATH))
     run_started = datetime.now().isoformat(timespec="seconds")
     names = [] if args.targets == ["links"] else args.targets or list(SOURCES)
-    warnings = []
-
-    def scan_beside(name: str) -> None:
-        own = db.connect(str(config.DB_PATH))  # a connection belongs to one thread
-        try:
-            warnings.append(scan(own, None, name, run_started))
-        finally:
-            own.close()
-    # different sites at the same time, never two requests to one site; daemon: Ctrl+C stops them too
-    threads = [threading.Thread(target=scan_beside, args=(n,), daemon=True) for n in names if n in NO_BROWSER]
-    for t in threads:
-        t.start()
-    with Browser(headless=config.HEADLESS and not args.show) as browser:
-        for name in names:
-            if name not in NO_BROWSER:
-                warnings.append(scan(con, browser, name, run_started))
-        for t in threads:
-            t.join()
+    headless = config.HEADLESS and not args.show
+    with Browser(headless=headless) as browser:
+        warnings = read_sites(con, browser, names, run_started, headless, whole=not args.targets)
         if not args.targets or args.targets == ["links"]:
-            tracked = {job.key for job, _, t in db.tracked_jobs(con) if t["status"] or t["deleted"]}
+            tracked = {r["key"] for r in db.tracked_rows(con) if r["status"] or r["deleted"]}
+            shown = {None, web.CLOSED} | ({classify.JUNIOR} if settings.load(con)["junior"] else set())
             links.check(con, browser, [r for r in web.open_rows(con) if r["eligible"] != "restricted" and r["key"] not in tracked
-                                       and r.get("left_out") in (None, web.CLOSED)])
+                                       and r.get("left_out") in shown])
+        if not args.targets:
+            with contextlib.suppress(sqlite3.OperationalError):  # the disk is full, or something else is writing: the next scan does it
+                db.tidy(con)
 
     new = [r for r in web.open_rows(con) if r["first_seen"] >= run_started and "left_out" not in r and r["eligible"] != "restricted"]
     print(f"{len(new)} new internships open to people in Romania. See them: uv run python -m jobscraper web")

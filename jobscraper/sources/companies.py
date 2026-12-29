@@ -6,7 +6,7 @@ noticed per company. Two ways to read one:
 Most of them posted internships for UBB students before (ubb.py's feed goes back to 2023).
 
 Checked 2026-12-22, not here because freehire reads them: Betfair (as Flutter), Tora (LSEG), Medius, Telenav.
-Not readable: Publicis Sapient (first 20 jobs only), GlobalLogic and msg (refuse us), Arobs and dotLumen (no list)."""
+Not readable: Publicis Sapient (first 20 jobs only), GlobalLogic and msg (refuse us), dotLumen (no list)."""
 import hashlib
 import re
 from datetime import date
@@ -17,7 +17,7 @@ from bs4 import BeautifulSoup
 
 from ..classify import CLUJ, INTERN, norm, worth_details
 from ..fetch import GONE
-from ..model import Job
+from ..model import Job, Source
 from .ro_boards import _mode, _text
 
 LISTS = {  # source name: (company, city when the page doesn't say, pages)
@@ -26,11 +26,12 @@ LISTS = {  # source name: (company, city when the page doesn't say, pages)
     "datavid": ("Datavid", "", ["https://datavid.com/careers"]),
     "zenitech": ("Zenitech", "", ["https://zenitech.co.uk/careers/open-positions/"]),
     "yonder": ("Yonder", "", ["https://tss-yonder.com/job"]),
-    "mhp": ("MHP", "", ["https://jobs.mhp.com/index.php?ac=search_result&search_criterion_keyword%5B%5D=Cluj"]),  # newest 10
+    "mhp": ("MHP", "", ["https://jobs.mhp.com/index.php?ac=search_result&search_criterion_keyword%5B%5D=Cluj"]),
     "sioux": ("Sioux Technologies", "", ["https://vacancy.sioux.eu/vacancies"]),
     # its Cluj page; when Cluj has no jobs it shows other cities'
     "synopsys": ("Synopsys", "", ["https://careers.synopsys.com/location/cluj-jobs/44408/798549-681291/3"]),
 }
+NEWEST_ONLY = {"mhp"}  # its page shows 10 jobs
 WATCHED = {  # source name: (company in Cluj, page)
     "axonsoft": ("AXON Soft", "https://axon-soft.com/careers/"),
     "transart": ("Transart", "https://www.transart.ro/internship/"),
@@ -110,6 +111,9 @@ WATCHED = {  # source name: (company in Cluj, page)
     "breakpointit": ("Breakpoint IT", "https://breakpointit.eu/careers"),
     "deviqon": ("Deviqon Labs", "https://deviqon.com/career"),
     "x2mobile": ("X2 Mobile", "https://www.x2mobile.net/careers"),
+    "winnow": ("Winnow", "https://www.winnowsolutions.com/why-winnow/careers"),
+    "exemptec": ("Exemptec", "https://exemptec.eu/karriere"),
+    "jwx": ("JWX (Connatix)", "https://jwx.com/careers"),
 }
 # narrower than INTERN, which has words like "stage" that also mean something else in running text
 ABOUT_INTERNS = re.compile(r"\binterns?(?:hips?)?\b|\bstagi(?:u|i|ar)\w*|\bpractica\b|\btrainees?\b|\bstudents?\b|\bacademy\b|\bwerkstudent|\bpraktik")
@@ -180,4 +184,5 @@ def _watch(name: str, browser, have_details) -> list[Job]:
     return [seen, now]
 
 
-SOURCES = {name: partial(_read, name) for name in LISTS} | {name: partial(_watch, name) for name in WATCHED}
+SOURCES = {name: Source(partial(_read, name), via="guest", partial=name in NEWEST_ONLY) for name in LISTS}
+SOURCES |= {name: Source(partial(_watch, name), via="guest") for name in WATCHED}

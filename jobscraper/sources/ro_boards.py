@@ -7,7 +7,7 @@ from bs4 import BeautifulSoup
 
 from ..classify import CLUJ, norm, worth_details
 from ..fetch import unread
-from ..model import Job
+from ..model import Job, Source
 
 RO_MONTHS = {"ian": 1, "jan": 1, "feb": 2, "mar": 3, "apr": 4, "mai": 5, "may": 5, "iun": 6, "jun": 6, "iul": 7,
              "jul": 7, "aug": 8, "sep": 9, "oct": 10, "noi": 11, "nov": 11, "dec": 12}
@@ -179,3 +179,6 @@ def juniors(browser, _have) -> list[Job]:
         print("    ! juniors.ro showed its logged-out preview (6 jobs max). Run `uv run python -m jobscraper login`"
               " and sign in to juniors.ro once to see every listing.")
     return list(jobs.values())
+
+
+SOURCES = {"ejobs": Source(ejobs), "hipo": Source(hipo), "bestjobs": Source(bestjobs), "juniors": Source(juniors)}

@@ -1,8 +1,11 @@
 """Two ways to load a URL: plain HTTP for JSON APIs, a real Chrome for HTML sites."""
+import contextlib
 import random
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
@@ -23,6 +26,17 @@ class Unread(threading.local):
 
 unread = Unread()
 
+
+def side_by_side(work, items, at_once: int) -> Iterator:
+    """Like map(), in threads. The pages they couldn't load count for the source that asked."""
+    def one(item):
+        unread.pages = 0
+        return work(item), unread.pages
+    with ThreadPoolExecutor(at_once) as pool:
+        for result, missed in pool.map(one, items):
+            unread.pages += missed
+            yield result
+
 _http = requests.Session()
 _http.headers["User-Agent"] = UA
 
@@ -32,9 +46,10 @@ def _pause(delay: float) -> None:
         time.sleep(delay + random.random() * delay)
 
 
-def get_json(url: str, params: dict | None = None, delay: float = 0.5, tries: int = 3):
-    """GET a JSON API. Returns parsed JSON, or None after retries (the caller logs and skips)."""
-    r = _get(url, params, delay, tries)
+def get_json(url: str, params: dict | None = None, delay: float = 0.5, tries: int = 3, turn=None):
+    """GET a JSON API. Returns parsed JSON, or None after retries (the caller logs and skips).
+    turn: shared by threads that ask the same site, so that the pause is between any two of their requests."""
+    r = _get(url, params, delay, tries, turn)
     return r.json() if r else None
 
 
@@ -44,9 +59,10 @@ def get_text(url: str, params: dict | None = None, delay: float = 0.5, tries: in
     return r.text if r else None
 
 
-def _get(url: str, params: dict | None, delay: float, tries: int):
+def _get(url: str, params: dict | None, delay: float, tries: int, turn=None):
     for attempt in range(tries):
-        _pause(delay)
+        with turn or contextlib.nullcontext():
+            _pause(delay)
         try:
             r = _http.get(url, params=params, timeout=30)
         except requests.RequestException as e:
@@ -73,10 +89,10 @@ def _cloudflare_check(page) -> bool:
 
 
 class Browser:
-    """Real Chrome via Playwright, on the profile in .browser-profile/ where you logged in."""
+    """Real Chrome via Playwright, on the profile in .browser-profile/ where you logged in, or without any logins."""
 
-    def __init__(self, headless: bool = True):
-        self.headless = headless
+    def __init__(self, headless: bool = True, logins: bool = True):
+        self.headless, self.logins = headless, logins
         self._pw = None
         self._ctx = None
         self.ua = ""
@@ -101,6 +117,10 @@ class Browser:
         if not self._ctx:  # not before a page needs it: freehire alone runs without Chrome
             # Headless Chrome says "HeadlessChrome" in its user agent and some sites (eJobs) block that;
             # send the normal UA of the same Chrome version instead.
+            if not self.logins:
+                b = self._pw.chromium.launch(channel="chrome", headless=self.headless)
+                self._ctx = b.new_context(locale="en-US", user_agent=UA.replace("131.0", b.version))
+                return self._ctx
             if not self.ua:
                 b = self._pw.chromium.launch(channel="chrome", headless=True)
                 self.ua = UA.replace("131.0", b.version)

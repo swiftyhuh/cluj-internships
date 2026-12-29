@@ -5,6 +5,8 @@ from pathlib import Path
 # LinkedIn forbids automated browsing and can restrict or close your account for it, even at this slow pace.
 # At your own risk: set it to True, then sign in once with `python -m jobscraper login`.
 LINKEDIN = False
+# BestJobs' terms forbid reading it with a program. At your own risk too.
+BESTJOBS = False
 
 # ---------- The rest ----------
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,6 +47,8 @@ REMOTE_KEYWORDS = [
 ]
 
 # Opened by `python -m jobscraper login`, so you can sign in once by hand.
-LOGIN_URLS = ["https://juniors.ro/login", "https://www.ejobs.ro/", "https://www.bestjobs.eu/", "https://www.hipo.ro/"]
+LOGIN_URLS = ["https://juniors.ro/login", "https://www.ejobs.ro/", "https://www.hipo.ro/"]
 if LINKEDIN:
     LOGIN_URLS.append("https://www.linkedin.com/login")
+if BESTJOBS:
+    LOGIN_URLS.append("https://www.bestjobs.eu/")

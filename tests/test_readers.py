@@ -1,24 +1,27 @@
 """The readers, each against a hand-made sample with the site's markup (Dec 2026) and invented companies. No network."""
 import json
+import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from unittest import mock
 
 from jobscraper import __main__ as cli
-from jobscraper import db, web
+from jobscraper import db, fetch, web
 from jobscraper.model import Job
 from jobscraper.sources import indeed, remote_boards, ro_boards, testdevjobs
 
 
 class FakeBrowser:
-    """page: address -> HTML."""
+    """page: address -> HTML. sent_to: where every page ends up, e.g. a sign-in."""
     last_status = 200
 
-    def __init__(self, page):
-        self.page, self.requests = page, 0
+    def __init__(self, page, sent_to=""):
+        self.page, self.requests, self.sent_to = page, 0, sent_to
 
     def html(self, url, **_):
         self.requests += 1
+        self.last_url = self.sent_to or url
         if self.requests > 300:
             raise AssertionError("the reader never stops asking for pages")
         return self.page(url)
@@ -35,6 +38,10 @@ def days_ago(n):
 def seen(n):
     """The time of a scan n days ago, as the database keeps it."""
     return (datetime.now() - timedelta(days=n)).isoformat(timespec="seconds")
+
+
+def opened(con):
+    return [j for j in map(db.job, db.each_open_row(con, seen(30)))]
 
 
 # ---------- eJobs ----------
@@ -163,10 +170,12 @@ def indeed_card(jk, title, company="Acme", place="Cluj-Napoca"):
       <div class="slider_sub_item"><div data-testid="belowJobSnippet"><ul><li>You will write Java.</li></ul></div></div></div></li>"""
 
 
-def indeed_data(jk, days):
-    """The date isn't on the card: the page carries it in a script."""
-    then = datetime.combine(date.today() - timedelta(days=days), time(12), timezone.utc)
-    results = [{"jobkey": jk, "pubDate": int(then.timestamp() * 1000), "formattedRelativeTime": f"acum {days} zile"}]
+def indeed_data(*posted):
+    """(job id, days ago)... The date isn't on the card: the page carries it in a script."""
+    results = []
+    for jk, days in posted:
+        then = datetime.combine(date.today() - timedelta(days=days), time(12), timezone.utc)
+        results.append({"jobkey": jk, "pubDate": int(then.timestamp() * 1000), "formattedRelativeTime": f"acum {days} zile"})
     data = {"metaData": {"mosaicProviderJobCardsModel": {"results": results}}}
     return f'<script>window.mosaic.providerData["mosaic-provider-jobcards"]={json.dumps(data)};</script>'
 
@@ -186,8 +195,42 @@ class Indeed(unittest.TestCase):
         self.assertIn("You will write Java.", job.description)
 
     def test_reads_the_posting_date(self):
-        (job,) = self.read(indeed_card("a1", "Java Intern") + indeed_data("a1", days=5))
+        (job,) = self.read(indeed_card("a1", "Java Intern") + indeed_data(("a1", 5)))
         self.assertEqual(job.posted, days_ago(5))
+
+    def test_a_second_search_only_after_a_page_of_mostly_new_jobs(self):
+        for new, opened in ((8, 1), (7, 0)):
+            found = [Job("indeed", str(i), "u", "Java Intern", posted=days_ago(0 if i < new else 9)) for i in range(15)]
+            browser = FakeBrowser(lambda url: indeed_card("z9", "Data Intern"))
+            self.assertEqual((len(indeed.more(browser, found)), browser.requests), (opened, opened))
+
+    def test_a_refused_page_or_a_sign_in_shows_a_warning(self):
+        def refused(url):
+            fetch.unread.pages += 1  # what Browser.html does when nobody ticks the box
+        for browser in (FakeBrowser(refused), FakeBrowser(lambda url: "<h1>Sign in</h1>", sent_to="https://secure.indeed.com/auth")):
+            con = db.connect(":memory:")
+            self.addCleanup(con.close)
+            with mock.patch("builtins.print"):
+                self.assertIn("indeed: 1 pages couldn't be read", cli.scan(con, browser, "indeed", seen(0)))
+
+
+class OnlyTheLastWeek(unittest.TestCase):
+    def test_a_job_too_old_for_the_list_stays_open(self):
+        for name in ("jobicy", "arbeitnow", "remoteok"):
+            with tempfile.TemporaryDirectory() as tmp:
+                con = db.connect(f"{tmp}/jobs.db")
+                db.upsert(con, Job(name, "old", "u", "Java Intern", "Acme", mode="remote"), seen(9))
+                for n in (9, 2, 1):  # an older version called these scans complete
+                    db.record_run(con, name, seen(n), 1, True)
+                con.close()
+                con = db.connect(f"{tmp}/jobs.db")
+                self.assertEqual([j.id for j in opened(con)], ["old"])  # at once, not after the next scan
+                source = replace(cli.SOURCES[name], read=lambda *_: [Job(name, "new", "u", "QA Intern", "Acme", mode="remote")])
+                for n in (0.2, 0.1, 0):
+                    with mock.patch.dict(cli.SOURCES, {name: source}), mock.patch("builtins.print"):
+                        self.assertEqual(cli.scan(con, None, name, seen(n)), "")
+                self.assertEqual(sorted(j.id for j in opened(con)), ["new", "old"])
+                con.close()
 
 
 # ---------- The five JSON boards ----------

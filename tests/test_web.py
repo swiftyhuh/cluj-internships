@@ -15,7 +15,7 @@ from jobscraper.model import Job
 
 
 OPEN = {"status": "", "eligible": "yes", "place": "Cluj-Napoca", "mode": "unknown", "time": "unknown", "areas": ["Backend"], "langs": [], "tech": [], "description": ""}
-ANY = {"places": ["on-site", "hybrid", "remote", "anywhere"], "areas": [], "hours": "", "unpaid": False, "skills": [], "tabs": []}
+ANY = {"places": ["on-site", "hybrid", "remote", "anywhere"], "areas": [], "hours": "", "unpaid": False, "junior": False, "skills": [], "tabs": []}
 
 
 def RULES(html, **answers):
@@ -49,6 +49,12 @@ class Web(unittest.TestCase):
         db.record_link(self.con, "s:2", False, self.now, "$20 / hour")
         self.assertEqual({r["title"]: (r.get("left_out"), r["page_pay"]) for r in web.all_rows(self.con)},
                          {"Java Intern": (classify.UNPAID, "Unpaid"), "Web Intern": (None, "$20 / hour")})
+
+    def test_unpaid_only_when_open_to_you_and_junior_jobs_with_their_reason(self):
+        remote = {"location": "Remote", "mode": "remote", "description": "This internship is unpaid."}
+        self.job("1", company="A", region="US", **remote), self.job("2", company="B", region="Romania", **remote)
+        self.job("3", title="Junior Java Developer", company="C"), self.job("4", title="Junior Accountant", company="D")
+        self.assertEqual({r["company"]: r["left_out"] for r in web.all_rows(self.con)}, {"B": classify.UNPAID, "C": classify.JUNIOR})
 
     def test_only_changed_jobs_are_sorted_again(self):
         self.job("1"), self.job("2", title="Finance Intern", location="Paris"), self.job("3", title="Web Intern", description="Unpaid.")
@@ -290,7 +296,7 @@ class Web(unittest.TestCase):
     def test_rules(self):
         html = web.PAGE.read_text()
         cluj, remote = OPEN, {**OPEN, "place": "Anywhere", "mode": "remote"}
-        unpaid = {**OPEN, "left_out": "it's unpaid"}
+        unpaid, junior = ({**OPEN, "left_out": reason} for reason in (classify.UNPAID, classify.JUNIOR))
         cases = [
                 ({}, cluj, ""), ({}, remote, ""), ({}, {**cluj, "langs": ["German"]}, "language"), ({}, unpaid, "unpaid"),
                 ({"places": ["hybrid"]}, {**cluj, "mode": "on-site"}, "place"), ({"places": ["hybrid"]}, cluj, ""),  # mode not stated
@@ -301,7 +307,8 @@ class Web(unittest.TestCase):
                 ({"hours": "part-time"}, cluj, ""), ({"hours": "part-time"}, {**cluj, "time": "full/part-time"}, ""), ({"hours": "part-time"}, {**cluj, "time": "full-time"}, "hours"),
                 ({"hours": "full-time"}, {**cluj, "time": "full/part-time"}, ""), ({"hours": "full-time"}, {**cluj, "time": "part-time"}, "hours"),
                 ({"unpaid": True}, unpaid, ""), ({"unpaid": True}, {**unpaid, "areas": []}, "CS"), ({"unpaid": True}, {**unpaid, "place": "Bucharest", "mode": "on-site"}, "not in Cluj"),
-                ({"unpaid": True}, {**cluj, "left_out": "it asks you to pay a fee"}, "fee")]
+                ({"unpaid": True}, {**cluj, "left_out": "it asks you to pay a fee"}, "fee"),
+                ({}, junior, "junior"), ({"junior": True}, junior, ""), ({"junior": True, "hours": "part-time"}, {**junior, "time": "full-time"}, "hours")]
         out = node(RULES(html) + f"const out = {json.dumps([c[:2] for c in cases])}.map(([a, j]) => {{ settings = {{...{json.dumps(ANY)}, ...a}}; return [why(j), mine(j)]; }})")
         for (answers, job, reason), (why, mine) in zip(cases, out, strict=True):
             self.assertIn(reason, why, (answers, job))

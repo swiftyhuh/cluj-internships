@@ -32,6 +32,9 @@ INTERN_FIRST = rx(r"\binterns?(?:hips?)? ?[-,|:(/]")
 # The text itself calls the job an internship ("previous internship" or "our interns" in a regular job don't count).
 INTERN_TEXT = rx(r"\binternship (?:duration|type|period)\b|\b(?:month|months|week|weeks|remote|paid|engineering|this) internship\b"
                  r"|\b(?:as an?|seeking an?|looking for an?)\b[^.]{0,80} intern\b|\b(?:type|level|employment)\W+intern(?:ship)?\b")
+# Jobs for beginners that aren't internships: left out unless the user asks for them. "Engineer" alone is often not CS.
+JUNIOR_TITLE = rx(r"\b(?:junior|jr|graduate|entry[- ]level|absolvent\w*|debutant\w*)\b")
+JUNIOR_CS = rx(r"software|develop|programm|programator|dezvoltator|informatic")
 # Explicitly unpaid postings go to the "Left out" tab. Postings that don't mention pay stay.
 UNPAID_TITLE = rx(r"\b(unpaid|voluntar\w*|volunteer\w*|neplatit\w*|neremunerat\w*)\b")
 UNPAID_DESC = rx(r"\bunpaid\b(?! (?:leave|time off|vacation|holidays?|days?|overtime|breaks?)\b)|\bneplatit|\bneremunerat|fara (?:remuneratie|plata)|pe baza de voluntariat"
@@ -42,7 +45,7 @@ NOT_THE_PAY = rx(r"\b(?:not|never|no|concedi\w+|zile|parcare\w*)\b[^.,;:!?]*$")
 # Areas found in the title. Order matters only for display.
 TITLE_AREAS = {
     "Backend": r"back-?end|server-side|\bapi\b|\bjava\b(?!script)|\.net\b|c#|golang|node\.?js|django|spring boot|spring framework|\bphp\b|\bruby\b|\brust\b",
-    "Frontend": r"front-?end|\breact|angular|\bvue|javascript|typescript|web develop|\bweb\b|\bui developer",
+    "Frontend": r"front-?end|\breact|angular|\bvue|javascript|typescript|web develop|\bweb\b|\bui developer|\bui ?/ ?ux\b|\bux ?/ ?ui\b",
     "Full-stack": r"full[- ]?stack",
     "Mobile": r"mobile|android|\bios\b|flutter|kotlin|\bswift\b",
     "Data / AI": r"\bdata\b|machine learning|\bml\b|\bai\b|artificial intelligence|deep learning|\bllm|computer vision|\bnlp\b"
@@ -176,6 +179,7 @@ ROMANIA = rx(r"romania|bucure|bucharest|timisoara|\biasi\b|brasov|sibiu|craiova|
 EU = set("AT BE BG CH CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT SE SI SK".split())  # Swiss rules are the same for us
 NOT_ABROAD = rx(r"ph\.?d|doctora|master|\bmba\b|werkstudent|working student|apprentic|alternan")
 UNPAID = "it's unpaid"
+JUNIOR = "it's a junior job, not an internship"
 FEE = "it asks you to pay a fee"
 HIDDEN = "you hid this company"
 ASKS_FEE = rx(r"\b(?:registration|certificat(?:e|ion)|enrol(?:l?ment)?|training|program(?:me)?|course|internship|joining|onboarding) fees?\b")
@@ -195,6 +199,12 @@ def is_internship(job: Job) -> bool:
     # the description comes last: reading 17,000 of them is what made the website slow to start
     return bool(INTERN_FIRST.search(title) or not NOT_INTERN.search(title)) and bool(INTERN.search(title) or job.level == "internship" and (
         job.source != "freehire" or CLUJ.search(norm(job.location)) or INTERN_TEXT.search(norm(job.description))))
+
+
+def is_junior(job: Job) -> bool:
+    title = norm(job.title)
+    return bool(JUNIOR_TITLE.search(title)) and not NOT_INTERN.search(title) and (
+        bool(JUNIOR_CS.search(title)) or any(r.search(title) for a, r in TITLE_AREAS.items() if a != "Software (general)"))
 
 
 def not_cs(title: str) -> bool:
@@ -355,7 +365,8 @@ def drop_reason(job: Job) -> str:
     """Why we don't want this job, '' if we do. Rule: Cluj = any work mode, everywhere else = remote only."""
     if job.company == UBB_NOTICE:
         return ""
-    if not is_internship(job):
+    internship = is_internship(job)
+    if not internship and not is_junior(job):
         return "the title doesn't say internship"
     if asks_fee(job):  # before unpaid, which the user can allow
         return FEE
@@ -366,7 +377,7 @@ def drop_reason(job: Job) -> str:
     nowhere = norm(job.region or job.location) in NO_PLACE  # says neither where nor how: to be checked, not dropped
     if work_mode(job) != "remote" and not maybe_cluj(job) and not nowhere:
         return ELSEWHERE
-    return ""
+    return "" if internship else JUNIOR  # last: a junior job left out for another reason stays out
 
 
 def worth_a_look(job: Job) -> bool:

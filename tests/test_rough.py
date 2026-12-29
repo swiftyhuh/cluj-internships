@@ -14,7 +14,7 @@ from unittest import mock
 
 from jobscraper import __main__ as cli
 from jobscraper import classify, config, db, links, web
-from jobscraper.model import Job
+from jobscraper.model import Job, Source
 from jobscraper.sources import remote_boards
 
 
@@ -42,7 +42,7 @@ class Site(unittest.TestCase):
         started, warnings = self.clock.isoformat(timespec="seconds"), []
         for name, listed in sites.items():
             source = listed if callable(listed) else lambda *_, listed=listed: listed
-            with mock.patch.dict(cli.SOURCES, {name: source}), contextlib.redirect_stdout(io.StringIO()), \
+            with mock.patch.dict(cli.SOURCES, {name: Source(source)}), contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):
                 warnings.append(cli.scan(self.con, None, name, started))
         return [w for w in warnings if w]
@@ -98,11 +98,11 @@ class Life(Site):
         code = """
 import os, sys
 from jobscraper import __main__ as cli, db
-from jobscraper.model import Job
+from jobscraper.model import Job, Source
 def source(*_):
     yield Job("a", "2", "u", "Web Intern", "Beta", "Cluj-Napoca")
     os._exit(9)
-cli.SOURCES["a"] = source
+cli.SOURCES["a"] = Source(source)
 cli.scan(db.connect(sys.argv[1]), None, "a", sys.argv[2])
 """
         now = datetime.now().isoformat(timespec="seconds")

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from .. import config
 from ..fetch import get_json, unread
-from ..model import Job
+from ..model import Job, Source
 
 MAX_PAGES = 100  # so that a site that never ends can't hold up the scan; reaching it makes the scan incomplete
 
@@ -102,3 +102,12 @@ def himalayas(_browser, _have) -> list[Job]:
             if len(data.get("jobs", [])) < 20:
                 break
     return list(jobs.values())
+
+
+SOURCES = {
+    "remotive": Source(remotive, via="http"),
+    "remoteok": Source(remoteok, via="http", partial=True),    # these three list only the last week
+    "jobicy": Source(jobicy, via="http", partial=True),
+    "arbeitnow": Source(arbeitnow, via="http", partial=True),
+    "himalayas": Source(himalayas, via="http", partial=True),  # only the first pages of each search
+}

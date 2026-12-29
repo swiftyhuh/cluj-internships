@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 import webbrowser
-from dataclasses import astuple
 from datetime import date, datetime, timedelta
 from hashlib import blake2b
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,7 +17,7 @@ from threading import Lock
 from urllib.parse import unquote
 
 from . import classify, config, db, schedule, settings
-from .classify import HIDDEN, UNPAID, describe, drop_reason, hidden, norm, worth_a_look
+from .classify import HIDDEN, JUNIOR, UNPAID, describe, drop_reason, hidden, norm, worth_a_look
 from .model import Job
 from .sources import SOURCES
 
@@ -29,6 +28,7 @@ PORT = 8766
 HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 STATUSES = {"", "saved", "applied", "screen", "interview", "offer", "rejected", "ghosted", "dropped"}
 CLOSED = "it's closed"
+ASKED = (UNPAID, JUNIOR)  # left out unless the user wants them, see settings.py
 REPOST_DAYS = 90  # the same title found again this long after one you handled is a new round, not a copy
 EDITABLE = {"title", "company", "where", "hours", "length", "pay", "skills", "description"}
 
@@ -36,29 +36,31 @@ _lock = Lock()
 _open: tuple = (None, [])
 
 
-RULES = blake2b(Path(classify.__file__).read_bytes(), digest_size=16).digest()
+# the code that decides what a stored job becomes: a change to it sorts every job again
+RULES = blake2b(b"".join(Path(f).read_bytes() for f in (classify.__file__, db.__file__, __file__)), digest_size=16).digest()
 
 
 def sort_job(job: Job) -> tuple:
     """Why we don't want it ('' if we do), if it's worth a look anyway, and its labels when either may show it."""
     why = drop_reason(job)
     look = bool(why) and worth_a_look(job)
-    return why, look, describe(job) if look or why in ("", UNPAID) else None
+    return why, look, describe(job) if look or why in ("", *ASKED) else None
 
 
-def sort_jobs(con: sqlite3.Connection, jobs, sort, prefix: str = ""):
-    """Yields (job, first seen, what sort says). Reading every text takes 10 seconds, 30 on battery, so each result is kept in the
+def sort_jobs(con: sqlite3.Connection, rows, sort, prefix: str = ""):
+    """Yields (stored job, what sort says). Reading every text takes 10 seconds, 30 on battery, so each result is kept in the
     database, marked with the job's fields and the rules: only what changed is worked out again."""
     known, fresh = db.sorted_before(con, prefix), []
-    for job, seen in jobs:
-        mark = blake2b("\0".join(astuple(job)).encode(errors="replace"), digest_size=16, key=RULES).hexdigest()
-        old = known.get(prefix + job.key)
+    for r in rows:
+        fields = (v if isinstance(v, bytes) else (v or "").encode(errors="replace") for v in (r[c] for c in db.COLS))
+        mark = blake2b(b"\0".join(fields), digest_size=16, key=RULES).hexdigest()
+        old = known.get(prefix + r["key"])
         if old and old[0] == mark:
-            yield job, seen, json.loads(old[1])
+            yield r, json.loads(old[1])
             continue
-        result = sort(job)
-        fresh.append((prefix + job.key, mark, json.dumps(result, ensure_ascii=False)))
-        yield job, seen, result
+        result = sort(db.job(r))
+        fresh.append((prefix + r["key"], mark, json.dumps(result, ensure_ascii=False)))
+        yield r, result
     if fresh:
         db.remember_sorted(con, fresh)
 
@@ -74,14 +76,14 @@ def open_rows(con: sqlite3.Connection) -> list[dict]:
         if _open[0] != stamp:
             oldest = (datetime.now() - timedelta(days=config.REPORT_DAYS)).isoformat(timespec="seconds")
             closed, pays, rows = db.closed_links(con), db.page_pay(con), []
-            for job, seen, (why, look, labels) in sort_jobs(con, db.each_open_job(con, oldest), sort_job):
-                pay = pays.get(job.key, "")
+            for r, (why, look, labels) in sort_jobs(con, db.each_open_row(con, oldest), sort_job):
+                pay = pays.get(r["key"], "")
                 if pay == "Unpaid" and not why:  # its text doesn't say so, its page does
                     why, look = UNPAID, True
-                if job.key in closed and why in ("", UNPAID):  # the user may allow unpaid ones
+                if r["key"] in closed and why in ("", *ASKED):
                     why = CLOSED
-                if why in ("", CLOSED) or look:
-                    rows.append({**labels, "key": job.key, "first_seen": seen, "description": job.description, "page_pay": pay,
+                if why in ("", CLOSED, JUNIOR) or look:
+                    rows.append({**labels, "key": r["key"], "first_seen": r["first_seen"], "description": db.job(r).description, "page_pay": pay,
                                  **({"left_out": why} if why else {})})
             _open = stamp, rows
         return _open[1]
@@ -126,11 +128,9 @@ def all_rows(con: sqlite3.Connection) -> list[dict]:
     rows = [r for r in open_rows(con) if not hidden(r["company"], names)]
     still_open = {r["key"] for r in rows if r.get("left_out") != CLOSED}
     pays = db.page_pay(con)
-    found = db.tracked_jobs(con)
-    yours = {job.key: t for job, _, t in found}
-    tracked = [{**labels, "key": job.key, "first_seen": seen, "description": job.description, "page_pay": pays.get(job.key, ""), **yours[job.key], "tracked": True,
-                "closed": job.source != "manual" and job.key not in still_open}
-               for job, seen, labels in sort_jobs(con, [f[:2] for f in found], describe, "tracked:")]
+    tracked = [{**labels, "key": r["key"], "first_seen": r["first_seen"], "description": db.job(r).description, "page_pay": pays.get(r["key"], ""),
+                **db.yours(r), "tracked": True, "closed": r["source"] != "manual" and r["key"] not in still_open}
+               for r, labels in sort_jobs(con, db.tracked_rows(con), describe, "tracked:")]
     return build_rows(rows, tracked)
 
 
@@ -143,7 +143,7 @@ def light_rows(con: sqlite3.Connection) -> list[dict]:
     global _texts
     rows = all_rows(con)
     _texts = {r["key"]: r["description"] for r in rows}
-    return [r if r["eligible"] == "yes" and r.get("left_out", UNPAID) == UNPAID else {k: v for k, v in r.items() if k != "description"}
+    return [r if r["eligible"] == "yes" and r.get("left_out") in (None, *ASKED) else {k: v for k, v in r.items() if k != "description"}
             for r in rows]
 
 
