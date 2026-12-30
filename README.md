@@ -14,7 +14,7 @@ Computer science internships, in Cluj-Napoca and remote, in one list on your own
 
 </div>
 
-One scan reads 13 job sites (freehire, eJobs, Hipo, juniors.ro, Indeed, Himalayas and others) and the careers pages of 87 companies in Cluj.
+One scan reads 13 job sites (freehire, eJobs, Hipo, juniors.ro, Indeed, Himalayas and others) and the careers pages of 114 companies in Cluj.
 You get each job once, even when several sites have it, with the hours, the pay and who can apply, if the posting says so.
 Then it opens the jobs you could take, and those that are closed leave the list.
 

@@ -34,14 +34,16 @@ WantedBy=timers.target
 
 
 def units(scan_at: str, quick: int) -> dict[str, str]:
-    """File name -> text. quick: scans a day; the main scan is one of them, the others are small and spread evenly after it."""
+    """File name -> text. quick: scans a day; the main scan is one of them, the others are small and spread evenly after it, but three
+    are 6 hours apart: 13:00, 19:00 and 01:00, with the night free."""
     if not scan_at:
         return {}
     hour, minute = scan_at.split(":")
+    apart = 6 if quick == 3 else 24 // quick
     place = {"root": str(ROOT).replace("%", "%%"), "python": sys.executable.replace("%", "%%")}
     main = {"what": "the main scan of the day", "args": "--wait", "hours": hour, "minute": minute}
     small = {"what": "a small scan between two main ones", "args": "--small", "minute": minute,
-             "hours": ",".join(sorted(f"{(int(hour) + i * 24 // quick) % 24:02d}" for i in range(1, quick)))}
+             "hours": ",".join(sorted(f"{(int(hour) + i * apart) % 24:02d}" for i in range(1, quick)))}
     return {f"{name}.{kind}": text.format(**place, **values)
             for name, values in (("internships-scan", main), ("internships-quick", small)) if values["hours"]
             for kind, text in (("service", SERVICE), ("timer", TIMER))}

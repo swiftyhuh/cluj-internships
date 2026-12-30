@@ -55,6 +55,10 @@ class Companies(unittest.TestCase):
         pages = {"careers": LIST, "java": REFUSED}
         self.assertIn("Java Internship", [j.title for j in companies.SOURCES["datavid"].read(FakeBrowser(pages), lambda key: False)])
 
+    def test_pages_complete_without_chrome_are_read_side_by_side(self):
+        self.assertEqual({companies.SOURCES[n].via for n in companies.PLAIN}, {"http"})
+        self.assertEqual(companies.SOURCES["bt"].via, "guest")  # its page is drawn by a script
+
     def test_sites_that_refuse_a_hidden_chrome_are_read_without_one(self):
         with mock.patch.object(companies, "get_text", return_value=LIST) as get:
             jobs = companies.SOURCES["yonder"].read(None, lambda key: True)

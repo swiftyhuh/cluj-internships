@@ -18,6 +18,8 @@ from .parse import day_of, hours_of, mode_of, plain, text_of
 BY_HAND = {
     "teamtailor:bearingpointromania.teamtailor.com": "BearingPoint",
     "personio:principal33": "Principal33",
+    "personio:ailylabs": "Aily Labs",
+    "recruitee:8westconsulting": "8 West",
 }
 MODES = {"fully": "remote", "remote": "remote", "hybrid": "hybrid", "onsite": "on-site"}
 

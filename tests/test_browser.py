@@ -102,7 +102,7 @@ class Settings(Site):
         form.locator("textarea[name=hidden]").fill("globex")
         form.get_by_label("Scan every day").check()
         form.locator("input[name=scan_at]").fill("07:30")
-        form.locator("select[name=quick]").select_option("4")
+        form.locator("select[name=quick]").select_option("3")
         form.get_by_role("button", name="Save").click()
         expect(page.locator("#toast")).to_contain_text("Settings saved")
 
@@ -122,7 +122,7 @@ class Settings(Site):
         expect(form.locator("textarea[name=hidden]")).to_have_value("globex")
         expect(form.get_by_label("Scan every day")).to_be_checked()
         expect(form.locator("input[name=scan_at]")).to_have_value("07:30")
-        expect(form.locator("select[name=quick]")).to_have_value("4")
+        expect(form.locator("select[name=quick]")).to_have_value("3")
 
     def test_settings_pressed_before_the_jobs_are_here_open_with_them(self):
         page, held = self.page, []

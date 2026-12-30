@@ -14,7 +14,7 @@ CHOICES = {
     "unpaid": [False, True],
     "junior": [False, True],      # junior and graduate jobs besides internships
     "motion": [True, False],      # slides, blur and fades on the website
-    "quick": [1, 2, 4, 8],        # scans a day, the main one included; the others are small, see --small
+    "quick": [1, 2, 3, 4, 8],       # scans a day, the main one included; the others are small, see --small
 }
 DEFAULTS = {
     "places": CHOICES["places"], "areas": [], "langs": [], "hours": "", "unpaid": False, "junior": False, "skills": [],

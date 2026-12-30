@@ -6,7 +6,7 @@ noticed per company. Two ways to read one:
 Most of them posted internships for UBB students before (ubb.py's feed goes back to 2023).
 
 Checked 2026-12-22, not here because freehire reads them: Betfair (as Flutter), Tora (LSEG), Medius, Telenav.
-Not readable: Publicis Sapient (first 20 jobs only), GlobalLogic and msg (refuse us), dotLumen (no list)."""
+Not readable: Publicis Sapient (first 20 jobs only), GlobalLogic (refuses us), dotLumen (no list)."""
 import hashlib
 import re
 from datetime import date
@@ -50,7 +50,7 @@ WATCHED = {  # source name: (company in Cluj, page)
     "webgurus": ("WebGurus", "https://webgurus.io/careers/"),
     # From the company registry (data.gov.ro, Dec 2026): Cluj software firms with 10+ employees that freehire doesn't read
     # and whose careers page could be found. 237 firms in all; most of the rest have no page we could find
-    # or refuse programs (GlobalLogic, Globant, msg, Smedix).
+    # or refuse programs (GlobalLogic, Globant, Smedix).
     "agprime": ("AG Prime", "https://ag-prime.com/careers/"),
     "ascentcore": ("AscentCore", "https://ascentcore.com/careers/"),
     "bbht": ("BBHT", "https://bbhtsolutions.ro/careers.html"),
@@ -116,7 +116,40 @@ WATCHED = {  # source name: (company in Cluj, page)
     "winnow": ("Winnow", "https://www.winnowsolutions.com/why-winnow/careers"),
     "exemptec": ("Exemptec", "https://exemptec.eu/karriere"),
     "jwx": ("JWX (Connatix)", "https://jwx.com/careers"),
+    # From UTCN's partners, directories, the Cluj IT Cluster and employers that aren't software firms (30 December 2026).
+    # 327 firms were looked at: 96 have no site we could find, and most of the others no careers page or no office in Cluj (Nerds.sh: in Sibiu).
+    "msg": ("msg systems", "https://www.msg-systems.ro/en/careers/student-programs/"),  # Java, Python and SAP programmes, March to April
+    "bt": ("Banca Transilvania", "https://cariere.bancatransilvania.ro/internships"),
+    "btjobs": ("Banca Transilvania", "https://cariere.bancatransilvania.ro/joburi-disponibile"),  # each job there says if it's an internship
+    "tecknoworks": ("Tecknoworks", "https://tecknoworks.com/careers"),
+    "cicada": ("Cicada Technologies", "https://cicadatech.eu/cariere/"),
+    "deer": ("Distribuție Energie Electrică", "https://www.distributie-energie.ro/internship/"),  # SCADA, IT and security, in summer
+    "energobit": ("EnergoBit", "https://energobit.com/careers/"),
+    "cleverhouse": ("Clever House Engineering", "https://www.cleverhouse-engineering.com/"),
+    "airi": ("AIRi@UTCN", "https://airi.utcluj.ro/news&events/careers"),
+    "optimaize": ("Optimaize", "https://optimaize.com/careers"),
+    "8west": ("8 West", "https://8west.ie/about-us/careers"),
+    "around25": ("Around25", "https://www.around25.com/careers"),
+    "socialbee": ("SocialBee", "https://socialbee.com/jobs/"),
+    "softing": ("Softing", "https://career.softing.com/index.html"),
+    "clinomic": ("Clinomic", "https://clinomic.ai/careers"),
+    "seniorsoftware": ("Senior Software", "https://seniorsoftware.ro/cariere/"),
+    "techtalent": ("TechTalent", "https://www.techtalent.ro/careers/"),
+    "moonlysoft": ("Moonlysoft", "https://moonlysoft.com/careers"),
+    "fxbits": ("FXBITS", "https://fxbits.io/careers"),
+    "7code": ("7code", "https://www.7code.tech/careers"),
+    "emotionstudios": ("EMOTIONstudios", "https://emotionstudios.net/careers/"),
+    "floatingdots": ("Floating Dots", "https://careers.floatingdots.co/"),
+    "logicode": ("Logicode", "https://logicode.ro/cariere.html"),
+    "softland": ("Softland", "https://www.softlandro.com/jobs.html"),
+    "taz": ("TAZ", "https://taz.ro/careers"),
+    "efect": ("Efect", "https://www.efect.ro/angajari/"),
+    "knm": ("KNM Concept", "https://knm.ro/cariere/"),
+    "eta2u": ("ETA2U", "https://eta2u.ro/careers"),
 }
+# complete without Chrome: read all at once instead of one after another
+PLAIN = set("""deer energobit cleverhouse airi optimaize 8west around25 socialbee softing clinomic seniorsoftware techtalent moonlysoft fxbits
+ 7code emotionstudios floatingdots logicode softland taz efect knm eta2u""".split())
 # narrower than INTERN, which has words like "stage" that also mean something else in running text
 ABOUT_INTERNS = re.compile(r"\binterns?(?:hips?)?\b|\bstagi(?:u|i|ar)\w*|\bpractica\b|\btrainees?\b|\bstudents?\b|\bacademy\b|\bwerkstudent|\bpraktik")
 COOKIES = ", ".join([f"[{where}*='{word}' i]" for where in ("id", "class") for word in ("cookie", "consent", "gdpr", "cmplz", "onetrust")]
@@ -193,7 +226,7 @@ def _watch(name: str, browser, have_details) -> list[Job]:
 
 
 def _via(name: str) -> str:
-    return "http" if name in NO_CHROME else "guest"
+    return "http" if name in NO_CHROME | PLAIN else "guest"
 
 
 SOURCES = {name: Source(partial(_read, name), via=_via(name), partial=name in NEWEST_ONLY) for name in LISTS}

@@ -272,7 +272,7 @@ function nameTab(title, name, tabs) {
   box.showModal();
 }
 
-const TIMES = {1: "only in the main scan", 2: "2 times a day", 4: "4 times a day", 8: "8 times a day"};
+const TIMES = {1: "only in the main scan", 2: "2 times a day", 3: "3 times a day: 6 and 12 hours after the main scan too", 4: "4 times a day", 8: "8 times a day"};
 async function openSetup() {
   if (!choices.places) await entered;  // they come with the jobs
   if (!choices.places) return;
