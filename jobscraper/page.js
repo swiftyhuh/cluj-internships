@@ -298,7 +298,7 @@ function fadeIn() {
 // Only transform, filter and opacity change, so the graphics card does it: redrawing the text in every frame was slow.
 // Scrolling never blurs: you read while you scroll.
 function slideIn(side) {  // side: 1 = from the right, -1 = from the left
-  if (!still()) for (const box of [$("#list"), $("main")]) {
+  if (!still()) for (const box of document.querySelectorAll("#list, main, .slides")) {
     box.style.willChange = "transform, filter, opacity";  // so it is drawn once and then only moved
     const move = box.animate({transform: [`translateX(${side * 110}px) scaleX(1.08)`, "none"], filter: ["blur(7px)", "blur(0)"], opacity: [.2, 1]}, {duration: 320, easing: "cubic-bezier(.23, 1, .32, 1)"});
     move.onfinish = move.oncancel = () => { if (!box.getAnimations().length) box.style.willChange = ""; };
