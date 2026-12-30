@@ -12,6 +12,7 @@ from .classify import JUNIOR, UNPAID, describe, drop_reason, hidden, norm, same_
 from .model import Job
 
 CLOSED = "it's closed"
+PASSED = "its last day to apply has passed"
 ASKED = (UNPAID, JUNIOR)  # left out unless the user wants them, see settings.py
 REPOST_DAYS = 90  # the same title found again this long after one you handled is a new round, not a copy
 
@@ -65,7 +66,9 @@ def open_rows(con: sqlite3.Connection) -> list[dict]:
                     why, look = UNPAID, True
                 if r["key"] in closed and why in ("", *ASKED):
                     why = CLOSED
-                if why in ("", CLOSED, JUNIOR) or look:
+                elif why in ("", *ASKED) and "" < labels["deadline"] < date.today().isoformat():
+                    why = PASSED
+                if why in ("", CLOSED, PASSED, JUNIOR) or look:
                     rows.append({**labels, "key": r["key"], "first_seen": r["first_seen"], "description": db.job(r).description, "page_pay": pay,
                                  **({"left_out": why} if why else {})})
             _open = stamp, rows
@@ -118,3 +121,8 @@ def all_rows(con: sqlite3.Connection) -> list[dict]:
                 **db.yours(r), "tracked": True, "closed": r["key"] in closed or r["source"] not in unsure and r["key"] not in still_open}
                for r, labels in sort_jobs(con, db.tracked_rows(con), describe, "tracked:")]
     return build_rows(rows, tracked)
+
+
+def only_on(con: sqlite3.Connection, source: str) -> list[dict]:
+    """The internships in Cluj that no other site has: what we would lose without this one."""
+    return [r for r in all_rows(con) if r["sources"] == [source] and r["place"] == "Cluj-Napoca" and r["eligible"] != "restricted" and "left_out" not in r and not r.get("closed")]

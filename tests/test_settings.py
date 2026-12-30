@@ -43,7 +43,7 @@ class Settings(unittest.TestCase):
         web.change_settings(self.con, {"scan_at": "13:30", "quick": 4})
         self.assertIn("OnCalendar=*-*-* 13:30:00", (self.units / "internships-scan.timer").read_text())
         self.assertIn("OnCalendar=*-*-* 01,07,19:30:00", (self.units / "internships-quick.timer").read_text())
-        self.assertIn("-m jobscraper freehire --hours 24", (self.units / "internships-quick.service").read_text())
+        self.assertIn("-m jobscraper --small", (self.units / "internships-quick.service").read_text())
         self.systemctl.assert_called_with("restart", *schedule.TIMERS)
         web.change_settings(self.con, {"quick": 1})
         self.assertEqual(sorted(f.name for f in self.units.iterdir()), ["internships-scan.service", "internships-scan.timer"])

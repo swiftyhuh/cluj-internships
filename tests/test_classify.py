@@ -31,6 +31,10 @@ class Classify(unittest.TestCase):
         self.assertIsNone(classify(job("Software Engineering Graduate Program 2027")))
         self.assertIsNone(classify(job("Technology Graduate Scheme")))
 
+    def test_offers_as_utcn_and_ubb_announce_them(self):  # all real, spring 2026
+        for title in ("Accenture Summer Practice", "Summer Practice Program in Software Engineering", "Engineering Internship and Engineering Graduate Programme - London Stock Exchange"):
+            self.assertIsNotNone(classify(job(title, source="utcn")), title)
+
     def test_titles_we_used_to_lose(self):  # all real, Dec 2026
         for t in ("Working Student Production IT", "Cloud Architect Internship", "Software Developer Intership", "Desarrollador Pasante",
                   "Software Engineer Intern, Trading Systems", "Firmware Engineer Student Worker"):
@@ -199,6 +203,22 @@ class Classify(unittest.TestCase):
         self.assertEqual(classify(job("Java Intern", description="Fluent German is required."))["langs"], ["German"])
         self.assertEqual(classify(job("Data Intern with Hungarian"))["langs"], ["Hungarian"])
         self.assertEqual(classify(job("Java Intern", description="Good English, Romanian is a plus."))["langs"], [])
+
+    def test_a_language_with_its_level_behind_it(self):  # jito.dev, Dec 2026
+        self.assertEqual(classify(job("Design Intern Web", description="Languages: Ukrainian (native) and English\n\nNice to have:\nHands-on experience"))["langs"], ["Ukrainian"])
+        self.assertEqual(classify(job("Java Intern", description="English (fluent), German (native) is a plus."))["langs"], [])
+
+    def test_the_last_day_to_apply_from_the_text(self):  # the ways real postings write it, Dec 2026
+        for text, day in (("Application Closes: 20th December 2026 See full details", "2026-12-20"), ("Deadline for applications December 29, 2026", "2026-12-29"),
+                          ("Deadline: 2026-12-28 23:59:59", "2026-12-28"), ("Closing date: Sunday 03 January 2027 Interview: 14 January 2027", "2027-01-03"),
+                          ("Perioada de aplicare: 4 martie – 18 martie 2027", "2027-03-18"), ("Înscrieri până la 5 mai 2027", "2027-05-05"), ("Termen limită: 15.01.2027", "2027-01-15"),
+                          ("Apply before: 01/07/2027", "2027-07-01"),  # or 7 January: the later one, so that no open job is lost
+                          ("Round 1 closes 1 December 2026. Round 2 closes 1 March 2027", "2027-03-01"),
+                          ("Deadline: January 25, 2025", ""), ("Closing window is up to 30 days", ""), ("Deadline: 31 February 2027", ""), ("You will start on 1 March 2027", "")):
+            self.assertEqual(classify(job("Java Intern", description=text, posted="2026-11-10"))["deadline"], day, text)
+        # sites that fill in a date two months or a year ahead know less than the text; without one there, theirs stays
+        self.assertEqual(classify(job("Java Intern", description="Deadline: 2026-12-28", posted="2026-11-29", deadline="2027-01-28"))["deadline"], "2026-12-28")
+        self.assertEqual(classify(job("Java Intern", posted="2026-11-29", deadline="2027-01-28"))["deadline"], "2027-01-28")
 
     def test_posting_language(self):
         fr = ("Nous recherchons un stagiaire pour notre équipe data. Vous travaillerez avec les données de nos clients "

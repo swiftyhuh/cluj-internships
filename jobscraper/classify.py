@@ -1,7 +1,9 @@
 """Decide if a posting is a CS internship we want, and label it for the website."""
+import contextlib
 import re
 import unicodedata
 from collections import Counter
+from datetime import date
 from functools import lru_cache
 
 from .model import Job
@@ -18,7 +20,7 @@ def rx(pattern: str) -> re.Pattern:
 
 
 INTERN = rx(r"\b(interns?|internships?|interships?|stagiar\w*|stagi[ui]|practica|practicant\w*|trainee\w*|working student|werkstudent\w*"
-            r"|summer (?:student|analyst)|student researcher|industrial placement|placement (?:year|student)|year in industry|co-?op|apprentice\w*|student (?:job|program\w*|position|worker|assistant)|studentische\w*"
+            r"|summer (?:student|analyst|practice)|student researcher|industrial placement|placement (?:year|student)|year in industry|co-?op|apprentice\w*|student (?:job|program\w*|position|worker|assistant)|studentische\w*"
             r"|academy|bootcamp|pre-?employment"  # company academies / training programs
             # other languages: FR/NL stage(-iaire), alternance, DE Praktikum, ES practicas/practicante/becario,
             # PT estagio/estagiario, IT tirocinio, PL staz/stazysta
@@ -27,7 +29,7 @@ INTERN = rx(r"\b(interns?|internships?|interships?|stagiar\w*|stagi[ui]|practica
             r"|stagista|staz\w*|apprentie?|pasant\w*|gyakornok\w*|stajyer\w*|pfe)\b")
 NOT_INTERN = rx(r"\b(senior|sr|lead|principal|staff|manager|head|director|architect|coordinator|mentor|recruiter)\b"
                 r"(?!.* intern(?:ship)?\b(?! program))"  # "Cloud Architect Internship" is one, "Internship Manager" isn't
-                r"|graduate (?:program|programme|scheme)")  # graduate programs need a finished degree
+                r"|^(?!.*\binternships?\b).*graduate (?:program|programme|scheme)")  # they need a finished degree, unless it's "Internship and Graduate Programme"
 # After "Intern -" or "Intern," such a word names the field: "Internship - Cloud Architect", "Intern, Lead Generation".
 INTERN_FIRST = rx(r"\binterns?(?:hips?)? ?[-,|:(/]")
 # The text itself calls the job an internship ("previous internship" or "our interns" in a regular job don't count).
@@ -120,16 +122,17 @@ LANGS = {"German": "german|deutsch|germana", "Hungarian": "hungarian|magyar|magh
          "Dutch": "dutch", "Italian": "italian|italiana", "Spanish": "spanish|spaniola", "Polish": "polish",
          "Czech": "czech", "Swedish": "swedish", "Danish": "danish", "Norwegian": "norwegian", "Finnish": "finnish",
          "Japanese": "japanese", "Chinese": "chinese|mandarin", "Portuguese": "portuguese", "Russian": "russian",
-         "Turkish": "turkish", "Greek": "greek", "Korean": "korean", "Arabic": "arabic", "Hebrew": "hebrew"}
+         "Turkish": "turkish", "Greek": "greek", "Korean": "korean", "Arabic": "arabic", "Hebrew": "hebrew",
+         "Ukrainian": "ukrainian|ucraineana", "Hindi": "hindi"}
 _L = "|".join(LANGS.values())
 LANG_REQ = [
     rx(rf"(?:fluent|native|proficien\w*|excellent|very good|good|business|working|advanced|strong|command of|knowledge of)"
        rf"\W+(?:\w+\W+){{0,2}}?({_L})\b"),
-    rx(rf"\b({_L})(?: language)?(?: skills)?(?: is)? (?:required|mandatory|a must|is a must|\(?[bc][12]\b)"),
+    rx(rf"\b({_L})(?: language)?(?: skills)?(?: is)? (?:required|mandatory|a must|is a must|\(?(?:[bc][12]|native|fluent)\b)"),
     rx(rf"\blimba (?:\w+ )?({_L})"),
 ]
-# "German is a plus", "no German required": nice to have, or not needed at all
-OPTIONAL = rx(r"^[^.;,]{0,25}\b(?:plus|nice[- ]to[- ]have|advantage|asset|bonus|optional|not (?:required|needed|necessary|mandatory)|preferred|desirable|helpful|beneficial|avantaj)")
+# "German is a plus", "no German required": nice to have, or not needed at all. "Nice to have:" is the next heading
+OPTIONAL = rx(r"^[^.;,]{0,25}\b(?:plus|nice[- ]to[- ]have(?!s?:)|advantage|asset|bonus|optional|not (?:required|needed|necessary|mandatory)|preferred|desirable|helpful|beneficial|avantaj)")
 # "Spanish, French, or Russian is a plus" is about all of them; "fluent German, French is a plus" isn't
 MORE_LANGS = rx(rf"^(?:, ?(?:{_L}))*,? (?:or|and) (?:{_L})\b")
 NOT_NEEDED = rx(r"\bno (?:\w+ ){0,2}$")
@@ -231,7 +234,7 @@ def areas(job: Job) -> list[str]:
     signs = sum(bool(r.search(desc)) for r in CS_SIGNS.values())
     found = [a for a, r in DESC_AREAS.items() if r.search(desc)] if signs > 1 or signs and (SOUNDS_TECHNICAL.search(title) or not SAYS_NOTHING.sub("", title)) else []
     # UBB only carries offers aimed at computer-science students
-    return found or (["Software (general)"] if job.source == "ubb" else [])
+    return found or (["Software (general)"] if job.source in ("ubb", "utcn") else [])
 
 
 def worth_details(job: Job) -> bool:
@@ -258,6 +261,35 @@ def work_time(job: Job) -> str:
     text = norm(f"{job.title} {job.description}")
     part, full = bool(PART.search(text)), bool(FULL.search(text))
     return "full/part-time" if part and full else "part-time" if part else "full-time" if full else ""
+
+
+MONTHS = {"ian": 1, "jan": 1, "feb": 2, "mar": 3, "apr": 4, "mai": 5, "may": 5, "iun": 6, "jun": 6, "iul": 7,
+          "jul": 7, "aug": 8, "sep": 9, "oct": 10, "noi": 11, "nov": 11, "dec": 12}
+LAST_DAY = rx(r"\b(?:deadline|clos(?:es|ing)|apply (?:by|before|until)|applications? (?:[a-z]+ ){0,4}(?:until|by)"
+              r"|perioada de aplicare|termen(?:ul)? limita|data limita|(?:aplic|inscri)\w* (?:[a-z]+ ){0,4}pana)\b")
+DATE = rx(r"\b(?:(?P<y>20\d\d)-(?P<m>\d\d)-(?P<d>\d\d)|(?P<a>\d{1,2})[./](?P<b>\d{1,2})[./](?P<y2>20\d\d)"
+          rf"|(?P<d3>\d{{1,2}})(?:st|nd|rd|th)? (?:of )?(?P<m3>{'|'.join(MONTHS)})[a-z]*\.?,? (?P<y3>20\d\d)"
+          rf"|(?P<m4>{'|'.join(MONTHS)})[a-z]*\.? (?P<d4>\d{{1,2}})(?:st|nd|rd|th)?,? (?P<y4>20\d\d))\b")
+
+
+def _day(m: re.Match) -> str:
+    """'' if there is no such day. 01/07/2027 is 1 July or 7 January: the later one, so that no open job is lost."""
+    g = m.groupdict()
+    ways = ([(g["y"], g["m"], g["d"])] if g["y"] else [(g["y2"], g["b"], g["a"]), (g["y2"], g["a"], g["b"])] if g["y2"]
+            else [(g["y3"], MONTHS[g["m3"]], g["d3"])] if g["y3"] else [(g["y4"], MONTHS[g["m4"]], g["d4"])])
+    days = []
+    for way in ways:
+        with contextlib.suppress(ValueError):
+            days.append(date(*map(int, way)).isoformat())
+    return max(days, default="")
+
+
+def last_day(job: Job) -> str:
+    """The last day to apply: what the text says, or else the site, since many sites fill in a day of their own.
+    One before the job was posted is left from an earlier round. Of several rounds the last counts."""
+    text = norm(job.description)
+    found = [m for cue in LAST_DAY.finditer(text) if (m := DATE.search(text, cue.end(), cue.end() + 60))]
+    return max((day for m in found if (day := _day(m)) >= job.posted), default="") or job.deadline
 
 
 def other_languages(job: Job) -> list[str]:
@@ -421,5 +453,5 @@ def describe(job: Job) -> dict:
         "place": place(job), "mode": work_mode(job) or "unknown", "time": work_time(job) or "unknown",
         "areas": areas(job), "tech": [t for t, r in TECH.items() if r.search(text)],
         "langs": other_languages(job), "eligible": eligibility(job), "region": job.region,
-        "source": job.source, "posted": job.posted, "deadline": job.deadline, "many_cities": many_cities(job), "no_city": no_city(job) and work_mode(job) != "remote",
+        "source": job.source, "posted": job.posted, "deadline": last_day(job), "many_cities": many_cities(job), "no_city": no_city(job) and work_mode(job) != "remote",
     }

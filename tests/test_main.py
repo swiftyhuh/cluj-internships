@@ -28,9 +28,22 @@ class Scan(unittest.TestCase):
         self.assertEqual(self.started("web", "--scan", "72"), ["--hours", "72"])
 
     def test_mistakes_are_refused(self):
-        for argv in (["web", "--scan", "0"], ["linkedin", "--scan"]):
+        for argv in (["web", "--scan", "0"], ["linkedin", "--scan"], ["freehire", "--small"]):
             with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
                 self.started(*argv)
+
+    def test_a_small_scan_leaves_the_sites_that_limit_us_to_the_main_one(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(setattr, config, "MAX_AGE_HOURS", None)
+        with mock.patch.object(config, "ROOT", folder.name), mock.patch.object(config, "DB_PATH", Path(folder.name) / "jobs.db"), \
+                mock.patch.object(cli, "read_sites", return_value=[]) as read, mock.patch.object(cli.links, "check") as links, \
+                mock.patch("sys.argv", ["jobscraper", "--small"]), mock.patch("builtins.print"):
+            cli.main()
+        names = read.call_args[0][2]
+        self.assertEqual(set(sources.SOURCES) - set(names), {"indeed"})  # LinkedIn and BestJobs are off
+        self.assertEqual((config.MAX_AGE_HOURS, read.call_args[1]["whole"]), (24, False))
+        links.assert_not_called()
 
     def test_linkedin_and_bestjobs_only_when_turned_on(self):
         self.addCleanup(importlib.reload, sources)
@@ -149,6 +162,28 @@ class Scan(unittest.TestCase):
             browser._ctx = dead
             self.assertIsNone(browser.html("https://x.y", delay=0, tries=1))  # no new one can start
             self.assertEqual(fetch.unread.pages, 2)
+
+    def test_letters_are_right_when_a_site_does_not_name_its_encoding(self):
+        for sent, encoding in (("Florești", "utf-8"), ("Brünn", "iso-8859-1")):
+            answer = fetch.requests.Response()
+            answer.status_code, answer._content, answer.encoding = 200, sent.encode(encoding), "ISO-8859-1"  # what requests assumes for text/xml
+            with mock.patch.object(fetch._http, "get", return_value=answer):
+                self.assertEqual(fetch.get_text("https://x.y", delay=0), sent)
+
+    def test_a_site_that_asks_programs_to_stay_out_is_not_read(self):
+        def get(url, **_):
+            asked.append(url)
+            text = {"https://no.eu/robots.txt": "User-agent: *\nDisallow: /", "https://part.eu/robots.txt": "User-agent: *\nDisallow: /jobs.rss"}.get(url)
+            if "down" in url:
+                raise fetch.requests.ConnectionError
+            return mock.Mock(ok=text is not None, text=text or "Not found")
+        asked = []
+        fetch._robots.cache_clear()
+        self.addCleanup(fetch._robots.cache_clear)
+        with mock.patch.object(fetch._http, "get", get), mock.patch("builtins.print"):
+            got = {url: fetch.allowed(f"https://{url}") for url in ("no.eu/xml", "part.eu/jobs.rss?per_page=500", "part.eu/xml", "none.eu/xml", "down.eu/xml")}
+        self.assertEqual(got, {"no.eu/xml": False, "part.eu/jobs.rss?per_page=500": False, "part.eu/xml": True, "none.eu/xml": True, "down.eu/xml": True})
+        self.assertEqual(len(asked), 4)  # each site once
 
     def test_helpers_share_one_pace(self):  # freehire counts all our requests together
         starts, turn = [], threading.Lock()

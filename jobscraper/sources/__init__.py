@@ -1,5 +1,5 @@
 from .. import config
-from . import companies, freehire, indeed, linkedin, remote_boards, ro_boards, testdevjobs, ubb
+from . import big_systems, companies, freehire, indeed, job_systems, linkedin, remote_boards, ro_boards, siemens, testdevjobs, ubb, utcn
 
 SOURCES = {
     **indeed.SOURCES,  # first, so that its second look is as far from it as possible
@@ -8,6 +8,10 @@ SOURCES = {
     **testdevjobs.SOURCES,
     **freehire.SOURCES,
     **ubb.SOURCES,
+    **utcn.SOURCES,
+    **job_systems.SOURCES,
+    **big_systems.SOURCES,
+    **siemens.SOURCES,
     **companies.SOURCES,
     **linkedin.SOURCES,
 }

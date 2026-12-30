@@ -5,10 +5,7 @@ from datetime import datetime, timezone
 
 from bs4 import BeautifulSoup
 
-from ..classify import norm
-
-RO_MONTHS = {"ian": 1, "jan": 1, "feb": 2, "mar": 3, "apr": 4, "mai": 5, "may": 5, "iun": 6, "jun": 6, "iul": 7,
-             "jul": 7, "aug": 8, "sep": 9, "oct": 10, "noi": 11, "nov": 11, "dec": 12}
+from ..classify import MONTHS, norm
 
 
 def without_menus(html: str) -> BeautifulSoup:
@@ -26,8 +23,8 @@ def date_of(s: str) -> str:
     """'18 Dec. 2026' or '19-12-2026' -> '2026-12-18'."""
     if m := re.search(r"(\d{1,2})-(\d{1,2})-(\d{4})", s):
         return f"{m[3]}-{int(m[2]):02d}-{int(m[1]):02d}"
-    if (m := re.search(r"(\d{1,2})\s+([a-z]{3})\w*\.?\s+(\d{4})", norm(s))) and m[2] in RO_MONTHS:
-        return f"{m[3]}-{RO_MONTHS[m[2]]:02d}-{int(m[1]):02d}"
+    if (m := re.search(r"(\d{1,2})\s+([a-z]{3})\w*\.?\s+(\d{4})", norm(s))) and m[2] in MONTHS:
+        return f"{m[3]}-{MONTHS[m[2]]:02d}-{int(m[1]):02d}"
     return ""
 
 

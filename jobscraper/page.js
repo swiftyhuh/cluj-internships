@@ -43,7 +43,7 @@ let cleared = localStorage.getItem("cleared") || "";
 const MATCH = "Uses your skills", PAGES = "Pages to check", PART = "Part-time", NO_HOURS = "Hours not stated", FULL = "Full-time", LANGUAGE = "Needs another language", UNSURE = "Not clear if you can apply", MANY = "In several cities, check for Cluj",
       OLD = "Posted over a month ago", ELSEWHERE = "Only for people in other countries", NUDGE = "Time to follow up", SILENT = `No answer in ${GHOSTED} days, probably ghosted`, DELETED = "Latest deleted";
 // Headings of the "Left out" tab, by why a job is there.
-const LEFT = {"it's closed": "Closed", "it doesn't look like CS": "Doesn't look like computer science", "it's not in Cluj or remote": "On-site in another city or country", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
+const LEFT = {"it's closed": "Closed", "its last day to apply has passed": "The last day to apply has passed", "it doesn't look like CS": "Doesn't look like computer science", "it's not in Cluj or remote": "On-site in another city or country", "it asks you to pay a fee": "Asks you to pay a fee"}, LEFT_OTHER = "Left out for another reason";
 const RULED = Object.fromEntries(RULES.map(([, text, heading]) => [text, heading]));  // removed by an answer of yours
 const SECTIONS = [MATCH, PART, NO_HOURS, FULL, PAGES, UNSURE, MANY, OLD, ...Object.values(RULED), ...Object.values(LEFT), LEFT_OTHER, ELSEWHERE, NUDGE, SILENT, ...ACTIVE.map(s => STATUS[s]), DELETED];
 // New and For me count only the jobs you can surely apply to. The rest waits behind a button: it is never dropped.

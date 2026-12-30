@@ -14,7 +14,7 @@ Computer science internships, in Cluj-Napoca and remote, in one list on your own
 
 </div>
 
-One scan reads 12 job sites (freehire, eJobs, Hipo, juniors.ro, Indeed, Himalayas and others) and the careers pages of 85 companies in Cluj.
+One scan reads 13 job sites (freehire, eJobs, Hipo, juniors.ro, Indeed, Himalayas and others) and the careers pages of 87 companies in Cluj.
 You get each job once, even when several sites have it, with the hours, the pay and who can apply, if the posting says so.
 Then it opens the jobs you could take, and those that are closed leave the list.
 
@@ -81,7 +81,7 @@ You can add notes, change the status, and add jobs you found somewhere else.
 
 - **Places, hours, pay, fields and languages:** jobs that don't fit move to Left out. If a posting doesn't mention something, it stays in.
 - **Junior and graduate jobs:** off at first.
-- **Automatic scans:** once a day at the time you pick, and up to 8 times a day for new jobs on freehire. They run while the website is closed and need systemd.
+- **Automatic scans:** once a day at the time you pick, and up to 8 times a day a smaller one without LinkedIn, Indeed and BestJobs. They run while the website is closed and need systemd.
 - **Companies to hide:** the only jobs that disappear without a trace.
 
 ## Commands
@@ -103,6 +103,9 @@ uv run python -m jobscraper --help            # the rest
 ## The job sites
 
 The app is for your own search. Hipo and juniors.ro, for example, allow only personal, non-commercial use.
+
+Besides the job sites, it reads the job lists of companies that had a job in Cluj, straight from the systems they use (Teamtailor, Workable, Oracle and others).
+That list grows with each scan. A company whose site asks programs to stay out is skipped.
 
 It tells sites that it's a program and pauses between the pages of a list. It never signs in for you or ticks a human check.
 To see if a job is still open, it asks for the job's page once, and a second time in Chrome if the site refused.

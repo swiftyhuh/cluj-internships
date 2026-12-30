@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -188,6 +188,14 @@ class Web(unittest.TestCase):
         web.save(self.con, {"key": "s:1", "status": "applied"})
         self.assertTrue(listing.all_rows(self.con)[0]["closed"])
 
+    def test_a_job_whose_last_day_has_passed_is_left_out_with_that_reason(self):
+        day = [(date.today() + timedelta(days=n)).isoformat() for n in (-1, 0)]
+        self.job("1", company="A", description=f"Deadline: {day[0]}", posted="2026-01-01")
+        self.job("2", company="B", description=f"Deadline: {day[1]}", posted="2026-01-01")  # today still counts
+        self.job("3", company="C", deadline=day[0])
+        self.job("4", company="A", source="t")  # the same job on another site, which doesn't say so: it stays
+        self.assertEqual({r["key"]: r.get("left_out") for r in listing.all_rows(self.con)}, {"t:4": None, "s:2": None, "s:3": listing.PASSED})
+
     def test_an_application_stays_closed_when_its_copy_is_closed_too(self):
         self.job("1"), self.job("2", source="t")
         web.save(self.con, {"key": "s:1", "status": "applied"})
@@ -216,7 +224,7 @@ class Web(unittest.TestCase):
 
     def test_page_and_server_use_the_same_reasons(self):
         html = web.PAGE.read_text() + "".join(script.read_text() for script in web.SCRIPTS.values())
-        for reason in (classify.UNPAID, classify.FEE, classify.ELSEWHERE, listing.CLOSED):
+        for reason in (classify.UNPAID, classify.FEE, classify.ELSEWHERE, listing.CLOSED, listing.PASSED):
             self.assertIn(json.dumps(reason), html)
 
     def test_added_job_says_whether_the_scan_had_it(self):

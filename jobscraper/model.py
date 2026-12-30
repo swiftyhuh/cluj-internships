@@ -19,6 +19,7 @@ class Job:
     description: str = ""
     deadline: str = ""     # YYYY-MM-DD, last day to apply
     copies: str = ""       # how many open postings of this same job the source folded into this one
+    board: str = ""        # the company's own job system and list, "teamtailor:jobs.acme.ro"; not stored with the job, see db.boards
 
     @property
     def key(self) -> str:

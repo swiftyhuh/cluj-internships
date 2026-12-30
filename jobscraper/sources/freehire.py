@@ -13,6 +13,9 @@ from .parse import day_of, plain
 API = "https://freehire.me/api/v1/jobs"
 SEARCH = "https://freehire.me/api/v1/agent/jobs/search"  # as /jobs/search, with the whole text of each job
 PAGE = 100
+# each search leaves out what the ones before it asked for: that was almost half of all we read
+UNTAGGED = {"seniority_exclude": "intern", "employment_type_exclude": "internship"}
+LEVELS = ({"seniority": "intern"}, {"employment_type": "internship", "seniority_exclude": "intern"})
 AT_ONCE = 4  # requests on their way
 TURN = threading.Lock()
 MODE = {"remote": "remote", "hybrid": "hybrid", "onsite": "on-site"}
@@ -89,16 +92,16 @@ def fetch(_browser, _have) -> Iterator[Job]:
     # leaves the city empty on many Romanian jobs; classify.py finds Cluj in the text and drops the rest.
     searches = [{"cities": "Cluj-Napoca", **age}]
     searches += [{**level, **where, "posted_within_days": 365, **age}
-                for level in ({"seniority": "intern"}, {"employment_type": "internship"})
+                for level in LEVELS
                 for where in ({"countries": "RO"}, {"work_mode": "remote"})]
     # and by word, for jobs with neither a city nor a tag ('"working student"' in quotes, or it matches 7000 others)
-    searches += [{"countries": "RO", "q": q, "posted_within_days": 365, **age}
+    searches += [{"countries": "RO", "q": q, "posted_within_days": 365, **UNTAGGED, **age}
                  for q in ("intern", "internship", "trainee", "academy", "stagiu", '"working student"')]
     # On-site in the EU only for well-known companies: all of them would be over 100,000.
     searches += [{"company_slug": ",".join(config.BIG_COMPANIES), "countries": ",".join(sorted(EU)), **level, "posted_within_days": 365, **age}
-                 for level in ({"seniority": "intern"}, {"employment_type": "internship"})]
+                 for level in LEVELS]
     # By word for remote too: some have no intern tag. Words also match parts of other words, so keep only internships.
-    by_word = [{"work_mode": "remote", "q": q, "q_fields": "title", "posted_within_days": 365, **age}
+    by_word = [{"work_mode": "remote", "q": q, "q_fields": "title", "posted_within_days": 365, **UNTAGGED, **age}
                for q in ("intern", "internship", "trainee", "academy", "apprentice", "praktikum", "werkstudent", "bootcamp",
                          '"working student"', '"co-op"')]
     seen = set()
@@ -121,6 +124,7 @@ def fetch(_browser, _have) -> Iterator[Job]:
                 region=_region(j),
                 posted=day_of(j.get("posted_at")), description=plain(j.get("description")),
                 deadline=day_of(j.get("application_deadline")), copies="1" if cities else str((j.get("reality") or {}).get("mass_posting_count") or ""),  # with its cities known, no need to guess
+                board=f"{j['source']}:{board}" if (board := (j.get("external_id") or "").rpartition(":")[0]) else "",
             )
             if params not in by_word or is_internship(job):
                 seen.add(job.id)

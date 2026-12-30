@@ -97,6 +97,7 @@ WATCHED = {  # source name: (company in Cluj, page)
     "zynk": ("Zynk", "https://www.zynksoftware.com/careers"),
     # Found by searching for each firm's name; the big ones among them turned out to be on freehire already.
     "archive360": ("Archive360", "https://www.archive360.com/careers"),
+    "codemart": ("Codemart", "https://codemart.ro/codemart/zwei/chronicle/list"),  # its news: a paid internship every summer, announced in March
     "automatify": ("Automatify", "https://automatify.ch/karriere"),
     "betterqa": ("BetterQA", "https://betterqa.co/careers-opportunities/"),
     "brinel": ("Brinel", "https://www.brinel.ro/cariere"),

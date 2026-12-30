@@ -6,7 +6,10 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.robotparser import RobotFileParser
 
 import requests
 from playwright.sync_api import Error as PlaywrightError
@@ -52,26 +55,51 @@ def _pause(delay: float) -> None:
         time.sleep(delay + random.random() * delay)
 
 
-def get_json(url: str, params: dict | None = None, delay: float = 0.5, tries: int = 3, turn=None):
-    """GET a JSON API. Returns parsed JSON, or None after retries (the caller logs and skips).
+@lru_cache(maxsize=None)
+def _robots(site: str) -> RobotFileParser:
+    rules = RobotFileParser()
+    try:
+        answer = _http.get(f"{site}/robots.txt", timeout=15)
+        rules.parse(answer.text.splitlines() if answer.ok else [])
+    except requests.RequestException:
+        rules.parse([])
+    return rules
+
+
+def allowed(url: str) -> bool:
+    """Does the site's robots.txt let programs read this? For lists that nobody looked at before: new companies are found by themselves."""
+    parts = urlsplit(url)
+    if may := _robots(f"{parts.scheme}://{parts.netloc}").can_fetch(UA, url):
+        return may
+    print(f"    {parts.netloc} asks programs to stay out: not read")
+    return False
+
+
+def get_json(url: str, params: dict | None = None, delay: float = 0.5, tries: int = 3, turn=None, body: dict | None = None):
+    """GET a JSON API, or POST to it when there is a body. Returns parsed JSON, or None after retries (the caller logs and skips).
     turn: shared by threads that ask the same site, so that the pause is between any two of their requests."""
-    r = _get(url, params, delay, tries, turn)
+    r = _get(url, params, delay, tries, turn, body)
     return r.json() if r else None
 
 
 def get_text(url: str, params: dict | None = None, delay: float = 0.5, tries: int = 3) -> str | None:
     """GET a feed or page over plain HTTP (for public feeds; HTML sites go through Browser)."""
     r = _get(url, params, delay, tries)
-    return r.text if r else None
+    if not r:
+        return None
+    try:
+        return r.content.decode()  # Personio doesn't say that it's UTF-8, and requests then takes it for something older
+    except UnicodeDecodeError:
+        return r.text
 
 
-def _get(url: str, params: dict | None, delay: float, tries: int, turn=None):
+def _get(url: str, params: dict | None, delay: float, tries: int, turn=None, body: dict | None = None):
     for attempt in range(tries):
         with turn or contextlib.nullcontext():
             _pause(delay)
         asked = ""  # how many seconds the site wants us to wait
         try:
-            r = _http.get(url, params=params, timeout=30)
+            r = _http.post(url, params=params, json=body, timeout=30) if body else _http.get(url, params=params, timeout=30)
         except requests.RequestException as e:
             print(f"    ! {url}: {e!r}")
         else:

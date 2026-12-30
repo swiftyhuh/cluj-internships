@@ -40,6 +40,21 @@ class Freehire(unittest.TestCase):
         with mock.patch.object(freehire, "get_json", api):
             self.assertEqual([j.id for j in freehire.fetch(None, lambda key: False)], ["evowill-1"])
 
+    def test_every_internship_is_asked_for_once(self):
+        """freehire's side: remote internships with one tag, the other, both or none; it returns those that fit all filters."""
+        jobs = [{**JOB, "public_slug": f"{level}-{kind}", "title": "Data Intern", "work_mode": "remote", "countries": [], "seniority": level, "employment_type": kind}
+                for level in ("intern", "junior") for kind in ("internship", "full_time")]
+        sent = Counter()
+
+        def api(url, params=None, **_):
+            hits = [j for j in jobs if params.get("work_mode") == "remote" and params.get("q", "intern") == "intern"
+                    and all(params.get(tag, j[tag]) == j[tag] and params.get(f"{tag}_exclude") != j[tag] for tag in ("seniority", "employment_type"))]
+            sent.update(j["public_slug"] for j in hits)
+            return {"data": hits, "meta": {"total": len(hits)}}
+        with mock.patch.object(freehire, "get_json", api):
+            list(freehire.fetch(None, None))
+        self.assertEqual(sent, {j["public_slug"]: 1 for j in jobs})
+
     def test_long_search_is_split_so_no_job_is_skipped(self):
         found = [{**JOB, "public_slug": f"{source}-{i}", "source": source, "category": "qa" if i % 2 else ""}
                  for source, n in (("big", 150), ("small", 40), ("tiny", 30), ("", 20)) for i in range(n)]

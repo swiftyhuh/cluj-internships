@@ -22,7 +22,7 @@ class LinkedIn(unittest.TestCase):
         def get(url, params, **_):
             asked.append((url, params))
             page = next(answers)
-            return mock.Mock(ok=isinstance(page, str), text=page, status_code=200 if isinstance(page, str) else page)
+            return mock.Mock(ok=isinstance(page, str), content=str(page).encode(), status_code=200 if isinstance(page, str) else page)
         con = db.connect(":memory:")
         self.addCleanup(con.close)
         with mock.patch.dict(cli.SOURCES, linkedin.SOURCES), mock.patch.object(fetch._http, "get", get), mock.patch.object(fetch.time, "sleep"), \

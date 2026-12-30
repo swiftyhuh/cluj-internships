@@ -298,7 +298,7 @@ async function openSetup() {
       boxes("langs", "Languages you speak", "  besides English and Romanian"),
       el("fieldset", {}, el("legend", {}, "Companies to hide", el("span", {className: "soft", textContent: "  one on each line; they are not shown anywhere"})), el("textarea", {name: "hidden", value: settings.hidden.join("\n"), rows: 3, ariaLabel: "Companies to hide"})),
       el("fieldset", {}, el("legend", {}, "Automatic scans", el("span", {className: "soft", textContent: "  also when this page is closed; a time missed while the computer was off is made up for later"})),
-        el("label", {}, auto, " Scan every day"), el("label", {}, "Main scan at ", at), el("label", {}, "Look for new jobs on freehire, the largest source, ", quick)),
+        el("label", {}, auto, " Scan every day"), el("label", {}, "Main scan at ", at), el("label", {}, "Look for new jobs, without LinkedIn, Indeed and BestJobs, ", quick)),
       el("fieldset", {}, el("legend", {}, "Animations", el("span", {className: "soft", textContent: "  the slide and blur between lists, and small fades"})),
         el("label", {}, el("input", {type: "checkbox", name: "motion", checked: settings.motion}), " Show animations"))),
     problem, el("div", {className: "keys"}, el("button", {}, "Save"), el("button", {type: "button", onclick: () => go(view, true)}, "Cancel")));

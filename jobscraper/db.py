@@ -3,12 +3,13 @@ import re
 import sqlite3
 import zlib
 from collections.abc import Iterator
-from dataclasses import astuple, fields, replace
+from dataclasses import fields
 from datetime import datetime, timedelta
 
+from .classify import CLUJ, norm
 from .model import Job
 
-COLS = [f.name for f in fields(Job)]
+COLS = [f.name for f in fields(Job) if f.name != "board"]
 LOW = "looks broken"  # in the warning of a scan that found far fewer postings than usual
 KEEP_DAYS = 90  # they left the website long before, see REPORT_DAYS
 # An eJobs page repeats its menus before the text and lists other companies' jobs after it. Cut when read, so stored jobs are clean too.
@@ -32,6 +33,8 @@ def connect(path: str) -> sqlite3.Connection:
     # the user's applications; status '' = none
     con.execute("CREATE TABLE IF NOT EXISTS tracking (key TEXT PRIMARY KEY, status TEXT, notes TEXT, applied_on TEXT,"
                 " edits TEXT, contact_on TEXT, scan_note TEXT, deleted TEXT)")
+    # companies that had a job in Cluj, on a job system: read directly from then on (sources/job_systems.py)
+    con.execute("CREATE TABLE IF NOT EXISTS boards (board TEXT PRIMARY KEY, company TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, data TEXT)")  # one row, see settings.py
     for table, columns in (("tracking", ("edits", "contact_on", "scan_note", "deleted")), ("jobs", COLS), ("links", ("pay",))):
         have = [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]
@@ -73,8 +76,10 @@ def upsert(con: sqlite3.Connection, job: Job, now: str) -> None:
         f" VALUES (?, {', '.join('?' * len(COLS))}, ?, ?)"
         f" ON CONFLICT(key) DO UPDATE SET {updates}, last_seen = excluded.last_seen",
         # first_seen is the real time, not the scan's start: the site's New tab compares it with when the page was opened
-        (job.key, *astuple(replace(job, description=_pack(text))), datetime.now().isoformat(timespec="seconds"), now),
+        (job.key, *(_pack(text) if c == "description" else getattr(job, c) for c in COLS), datetime.now().isoformat(timespec="seconds"), now),
     )
+    if job.board and CLUJ.search(norm(job.location)):
+        con.execute("INSERT OR IGNORE INTO boards VALUES (?, ?)", (job.board, job.company))
 
 
 def record_run(con: sqlite3.Connection, source: str, started: str, saved: int, complete: bool,
@@ -106,6 +111,11 @@ def tidy(con: sqlite3.Connection) -> None:
     con.executemany("UPDATE jobs SET description = ? WHERE key = ?", [(_pack(r["description"]), r["key"]) for r in unpacked])
     con.commit()
     con.execute("VACUUM")
+
+
+def boards(con: sqlite3.Connection, system: str) -> list[tuple[str, str]]:
+    """The lists of this job system that we know: (which one, its company)."""
+    return [(r["board"].partition(":")[2], r["company"]) for r in con.execute("SELECT * FROM boards WHERE board LIKE ? ORDER BY board", (f"{system}:%",))]
 
 
 def last_run(con: sqlite3.Connection, source: str) -> str:

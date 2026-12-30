@@ -14,6 +14,7 @@ from . import classify, config, db, links, listing, settings, web
 from .fetch import Browser, login, unread
 from .sources import SOURCES
 
+NOT_SMALL = {"linkedin", "indeed", "bestjobs"}  # they limit or block who comes often: once a day, in the main scan
 GUESTS = 3  # browsers that read the company sites side by side
 EXAMPLES = """examples:
   internships                                     open the website, from any folder (same as: python -m jobscraper web)
@@ -21,6 +22,7 @@ EXAMPLES = """examples:
   internships --scan 72                           the last 3 days
   uv run python -m jobscraper                     scrape everything
   uv run python -m jobscraper --hours 24          only what is new in the last 24 hours
+  uv run python -m jobscraper --small             all sites except LinkedIn, Indeed and BestJobs, and only what is new on freehire
   uv run python -m jobscraper freehire ejobs      only these sources
   uv run python -m jobscraper --show              watch the browser while it scrapes
   uv run python -m jobscraper links               only check that the jobs you could take are still open
@@ -118,6 +120,7 @@ def main() -> None:
     ap.add_argument("targets", nargs="*", metavar="source|web|login|links",
                     help=f"sources to scrape (default: all): {', '.join(SOURCES)}")
     ap.add_argument("--hours", type=int, metavar="N", help="only what is new in the last N hours; sites that can't tell are read as usual")
+    ap.add_argument("--small", action="store_true", help=f"a scan between two main ones: the last 24 hours, without {', '.join(sorted(NOT_SMALL))}")
     ap.add_argument("--wait", action="store_true", help="if another scan is running, start after it")
     ap.add_argument("--show", action="store_true", help="show the browser window while scraping")
     ap.add_argument("--scan", type=int, nargs="?", const=24, metavar="N",
@@ -139,7 +142,10 @@ def main() -> None:
         ap.error(f"unknown source {bad}; sources are: {', '.join(SOURCES)}")
     if args.hours is not None and args.hours < 1:
         ap.error("--hours must be at least 1")
-    config.MAX_AGE_HOURS = args.hours
+    if args.small and args.targets:
+        ap.error("--small chooses the sites itself")
+    config.MAX_AGE_HOURS = args.hours or (24 if args.small else None)
+    whole = not args.targets and not args.small
 
     lock = os.open(config.ROOT, os.O_RDONLY)  # held until we exit; two scans can't share the browser profile
     try:
@@ -149,21 +155,24 @@ def main() -> None:
 
     con = db.connect(str(config.DB_PATH))
     run_started = datetime.now().isoformat(timespec="seconds")
-    names = [] if args.targets == ["links"] else args.targets or list(SOURCES)
+    names = [] if args.targets == ["links"] else args.targets or [n for n in SOURCES if not (args.small and n in NOT_SMALL)]
     headless = config.HEADLESS and not args.show
     with Browser(headless=headless) as browser:
-        warnings = read_sites(con, browser, names, run_started, headless, whole=not args.targets)
-        if not args.targets or args.targets == ["links"]:
+        warnings = read_sites(con, browser, names, run_started, headless, whole=whole)
+        if whole or args.targets == ["links"]:
             tracked = {r["key"] for r in db.tracked_rows(con) if r["status"] or r["deleted"]}
             shown = {None, listing.CLOSED} | ({classify.JUNIOR} if settings.load(con)["junior"] else set())
             links.check(con, browser, [r for r in listing.open_rows(con) if r["eligible"] != "restricted" and r["key"] not in tracked
                                        and r.get("left_out") in shown])
-        if not args.targets:
+        if whole:
             with contextlib.suppress(sqlite3.OperationalError):  # the disk is full, or something else is writing: the next scan does it
                 db.tidy(con)
 
     new = [r for r in listing.open_rows(con) if r["first_seen"] >= run_started and "left_out" not in r and r["eligible"] != "restricted"]
     print(f"{len(new)} new internships open to people in Romania. See them: uv run python -m jobscraper web")
+    if whole:
+        only = listing.only_on(con, "freehire")
+        print(f"{len(only)} internships in Cluj only on freehire" + "".join(f"\n  {r['title']} | {r['company']}" for r in only))
     for w in filter(None, warnings):
         print(f"! {w}")
 
